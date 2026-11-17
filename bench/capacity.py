@@ -21,11 +21,14 @@ import math
 import statistics
 import subprocess
 from pathlib import Path
+from typing import Any
 
 KV_BYTES_PER_TOKEN = {"fp32": 229_376, "fp16": 114_688}  # Qwen3-0.6B: 28 layers x 2 x 8 x 128
 
 
-def analyse(lengths: list[tuple[int, int]], block_size: int, budget: int, batch: int) -> dict:
+def analyse(
+    lengths: list[tuple[int, int]], block_size: int, budget: int, batch: int
+) -> dict[str, Any]:
     finals = [p + o for p, o in lengths]
     paged_end = [math.ceil(f / block_size) * block_size for f in finals]
     frag = 1 - sum(finals) / sum(paged_end)
@@ -40,7 +43,7 @@ def analyse(lengths: list[tuple[int, int]], block_size: int, budget: int, batch:
     for i in range(0, len(finals), batch):
         group = finals[i : i + batch]
         slab += [max(group)] * len(group)
-    out: dict = {
+    out: dict[str, Any] = {
         "requests": len(lengths),
         "block_size": block_size,
         "mean_final_tokens": statistics.fmean(finals),
