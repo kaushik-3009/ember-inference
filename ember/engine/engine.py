@@ -223,7 +223,6 @@ class LLMEngine:
             ids[i, : lens[i]] = torch.tensor(s.req.prompt_ids)
         t0 = time.monotonic()
         logits = m.forward_batch(ids.to(dev), torch.tensor(lens, device=dev), kv)
-        ones = torch.ones(b, dtype=torch.long, device=dev)
         samplers = [s.sampler for s in seqs]
         while True:
             next_ids = sample(logits, samplers, [s.tokens for s in seqs])
@@ -235,7 +234,10 @@ class LLMEngine:
             if all(s.done for s in seqs):
                 break
             t0 = time.monotonic()
-            logits = m.forward_batch(next_ids[:, None], ones, kv)
+            # Finished rows still ride along in the padded batch (static batching's waste) but
+            # append nothing: new_len 0 keeps their KV length within the reserved slab.
+            active = torch.tensor([0 if s.done else 1 for s in seqs], device=dev)
+            logits = m.forward_batch(next_ids[:, None], active, kv)
         del kv
         self.metrics.num_running = 0
         self.metrics.kv_cache_usage = 0.0

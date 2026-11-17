@@ -81,7 +81,6 @@ def greedy_generate_static_batch(
     next_ids = torch.argmax(model.forward_batch(ids.to(model.device), new_lens, kv), dim=-1)
     host = next_ids.tolist()
     prefill = time.perf_counter() - t0
-    ones = torch.ones(b, dtype=torch.long, device=model.device)
     while True:
         for i, r in enumerate(results):
             r.prefill_s = prefill
@@ -95,7 +94,8 @@ def greedy_generate_static_batch(
         if all(done):
             return results
         t0 = time.perf_counter()
-        next_ids = torch.argmax(model.forward_batch(next_ids[:, None], ones, kv), dim=-1)
+        active = torch.tensor([0 if d else 1 for d in done], device=model.device)
+        next_ids = torch.argmax(model.forward_batch(next_ids[:, None], active, kv), dim=-1)
         host = next_ids.tolist()
         dt = time.perf_counter() - t0
         for i, r in enumerate(results):
