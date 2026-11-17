@@ -1,0 +1,88 @@
+"""Minimal Prometheus-style metrics (no client library: a handful of counters/gauges/histograms).
+
+Definitions follow DESIGN.md section 7. All times are server-side and use time.monotonic().
+"""
+
+from __future__ import annotations
+
+import bisect
+import threading
+from dataclasses import dataclass, field
+
+LATENCY_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0)
+
+
+@dataclass
+class Histogram:
+    buckets: tuple[float, ...] = LATENCY_BUCKETS
+    counts: list[int] = field(default_factory=list)
+    total: float = 0.0
+    n: int = 0
+
+    def __post_init__(self) -> None:
+        self.counts = [0] * (len(self.buckets) + 1)
+
+    def observe(self, x: float) -> None:
+        self.counts[bisect.bisect_left(self.buckets, x)] += 1
+        self.total += x
+        self.n += 1
+
+    def render(self, name: str, help_: str) -> list[str]:
+        lines = [f"# HELP {name} {help_}", f"# TYPE {name} histogram"]
+        cum = 0
+        for b, c in zip(self.buckets, self.counts, strict=False):
+            cum += c
+            lines.append(f'{name}_bucket{{le="{b}"}} {cum}')
+        lines.append(f'{name}_bucket{{le="+Inf"}} {self.n}')
+        lines += [f"{name}_sum {self.total}", f"{name}_count {self.n}"]
+        return lines
+
+
+class EngineMetrics:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.ttft = Histogram()
+        self.itl = Histogram()
+        self.e2e = Histogram()
+        self.step_time = Histogram()
+        self.requests_total: dict[str, int] = {}
+        self.prompt_tokens_total = 0
+        self.generation_tokens_total = 0
+        self.num_waiting = 0
+        self.num_running = 0
+        self.kv_cache_usage = 0.0  # fraction of the KV budget reserved by the running batch
+        self.prefix_cache_hit_rate = 0.0  # placeholder until M5 (always 0 here)
+        self.healthy = True
+
+    def finished(self, reason: str) -> None:
+        with self._lock:
+            self.requests_total[reason] = self.requests_total.get(reason, 0) + 1
+
+    def render(self) -> str:
+        with self._lock:
+            lines: list[str] = []
+            for name, kind, help_, value in (
+                ("ember_num_requests_waiting", "gauge", "Requests admitted but not running (queue depth)", self.num_waiting),
+                ("ember_num_requests_running", "gauge", "Requests in the running batch", self.num_running),
+                ("ember_kv_cache_usage_ratio", "gauge", "Fraction of the KV budget reserved", self.kv_cache_usage),
+                ("ember_prefix_cache_hit_rate", "gauge", "Token-weighted prefix cache hit rate (M5; 0 until then)", self.prefix_cache_hit_rate),
+                ("ember_prompt_tokens_total", "counter", "Prompt tokens processed", self.prompt_tokens_total),
+                ("ember_generation_tokens_total", "counter", "Tokens generated", self.generation_tokens_total),
+                ("ember_healthy", "gauge", "1 if the engine loop is healthy", int(self.healthy)),
+            ):  # fmt: skip
+                lines += [f"# HELP {name} {help_}", f"# TYPE {name} {kind}", f"{name} {value}"]
+            lines += ["# HELP ember_requests_finished_total Finished requests by reason",
+                      "# TYPE ember_requests_finished_total counter"]  # fmt: skip
+            for reason, n in sorted(self.requests_total.items()):
+                lines.append(f'ember_requests_finished_total{{reason="{reason}"}} {n}')
+            lines += self.ttft.render(
+                "ember_time_to_first_token_seconds", "Admission to first token"
+            )
+            lines += self.itl.render(
+                "ember_inter_token_latency_seconds", "Time between consecutive tokens of a request"
+            )
+            lines += self.e2e.render("ember_e2e_request_latency_seconds", "Admission to finish")
+            lines += self.step_time.render(
+                "ember_engine_step_seconds", "Wall time of one engine step"
+            )
+            return "\n".join(lines) + "\n"
