@@ -194,7 +194,8 @@ Common to E-1 through E-4:
   series, sampler χ² (7 dof, p > 0.001) and repetition penalty == HF.
 - Limitations: fp32 only. In fp32 the batched GEMM shapes did not flip any of the 1,600 greedy
   tokens here; that is an observation on this GPU/cuBLAS, not a guarantee (batch invariance is
-  not promised by cuBLAS). The hosted CI run of these tests is pending the push of this commit.
+  not promised by cuBLAS). Hosted CI: run 44027031568 (`a1a3579`) ran only `tests/unit`
+  (41 passed); the integration tests were added to CI in the following commit.
 
 ### E-8: M2 serving baseline — Ember (static batching) vs vLLM vs llama.cpp on the same GPU and prompts
 - Date: 2026-11-17. Commit: `6c4c499` (clean). GPU, driver and OS as E-1. Engines:
