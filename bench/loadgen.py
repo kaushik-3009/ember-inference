@@ -10,7 +10,8 @@ Workloads are synthetic and seeded so every engine sees the same requests:
   chat:    prompt ~ lognormal (median 128, clipped 16..512 words), output ~ lognormal
            (median 128, clipped 16..256 tokens). A stand-in for ShareGPT-style chat until M7
            replays the real dataset.
-  long:    long-prompt summarization: prompt 700..900 words, output 64 tokens.
+  long:    long-prompt summarization: prompt 450..550 words (~600-750 tokens; sized so fp32 KV fits
+           max_model_len 1024 on a 4 GB GPU), output 64 tokens.
 Outputs use ignore_eos + max_tokens so output lengths are identical across engines.
 Arrivals are Poisson at --rate req/s, or all at t=0 with --rate inf (offline throughput).
 """
@@ -201,7 +202,7 @@ def make_workload(name: str, n: int, seed: int) -> list[Spec]:
             specs.append(Spec(f"Continue this text: {text(p)}", o))
         elif name == "long":
             specs.append(
-                Spec(f"Summarize the following document.\n\n{text(rng.randint(700, 900))}", 64)
+                Spec(f"Summarize the following document.\n\n{text(rng.randint(450, 550))}", 64)
             )
         else:
             raise ValueError(name)
