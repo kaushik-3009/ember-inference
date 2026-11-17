@@ -5,10 +5,29 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
 
 import torch
 
 from ember.model.qwen3 import Qwen3Model
+
+
+class _HasEos(Protocol):
+    @property
+    def eos_token_ids(self) -> tuple[int, ...]: ...
+
+
+class SingleSequenceModel(Protocol):
+    """What greedy_generate needs: Qwen3Model (KV cache) and Qwen35Model (hybrid state)."""
+
+    @property
+    def config(self) -> _HasEos: ...
+    @property
+    def device(self) -> torch.device: ...
+    def new_kv_cache(self, max_len: int) -> Any: ...
+    def forward(
+        self, input_ids: torch.Tensor, kv: Any, logits_for: Literal["last", "all"] = "last"
+    ) -> torch.Tensor: ...
 
 
 @dataclass
@@ -20,7 +39,7 @@ class GenerateResult:
 
 
 def greedy_generate(
-    model: Qwen3Model,
+    model: SingleSequenceModel,
     prompt_ids: Sequence[int],
     max_new_tokens: int,
     stop_token_ids: Sequence[int] | None = None,

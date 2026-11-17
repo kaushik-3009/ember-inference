@@ -26,3 +26,21 @@ max_tie_exemptions = 2
 # from the fp16 KV). Bounds: ~4x the measured max, and measured exemptions + 1.
 logits_max_abs = 1e-3
 max_tie_exemptions = 2
+
+[qwen3_5-0_8b]
+# Qwen3.5-0.8B hybrid (Gated DeltaNet + gated attention), M3.5b. Same ADR-0003 tie rule.
+tie_margin = 0.05
+
+[qwen3_5-0_8b.fp32]
+# Measured 2026-11-17 (EVIDENCE E-13): max |diff| = 0 vs HF fp32 eager on the same GPU, at every
+# position; greedy 50/50 exact. 1e-4 as for Qwen3 (room for cuBLAS heuristic changes).
+logits_max_abs = 1e-4
+max_tie_exemptions = 0
+
+[qwen3_5-0_8b.w16a32]
+# fp16-stored weights, fp32 compute. Measured 2026-11-17 (E-13): max|diff| 3.96e-5 (last
+# position) / 8.11e-5 (top-k, all positions), 0 top-1 changes, greedy 50/50 with 0 exemptions.
+# Bounds as for Qwen3 W16A32: 1e-3 and measured exemptions + 1.
+logits_max_abs = 1e-3
+max_tie_exemptions = 1
+max_top1_changes = 0

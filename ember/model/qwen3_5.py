@@ -386,6 +386,10 @@ class Qwen35Model:
     def new_state(self, max_len: int) -> HybridState:
         return HybridState(self.config, max_len, self.dtype, self.device)
 
+    def new_kv_cache(self, max_len: int) -> HybridState:
+        """Same interface as Qwen3Model (used by greedy_generate): the per-sequence cache."""
+        return self.new_state(max_len)
+
     def _attention(
         self,
         aw: AttnWeights,

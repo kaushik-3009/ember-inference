@@ -1,0 +1,22 @@
+{
+ "created_utc": "2026-11-17T09:59:40+00:00",
+ "model_revision": "Qwen/Qwen3.5-0.8B@2fc06364715b967f1860aea9cf38778875588b17",
+ "transformers": "5.23.0",
+ "torch": "2.11.0+cu128",
+ "python": "3.12.16",
+ "device": "NVIDIA GeForce GTX 1650 Ti",
+ "dtype": "float32",
+ "attn_implementation": "eager",
+ "max_new_tokens": 32,
+ "eos_token_ids": [
+  248046,
+  248044
+ ],
+ "n_prompts": 50,
+ "n_logit_prompts": 8,
+ "topk": 32,
+ "chat_template_kwargs": {
+  "enable_thinking": false,
+  "add_generation_prompt": true
+ }
+}
