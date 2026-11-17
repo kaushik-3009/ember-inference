@@ -1,0 +1,29 @@
+name: ci
+
+# Hosted runners have no GPU: this runs the static checks and the CPU test tier.
+# GPU kernels and real-weight golden tests run locally via scripts/gate.sh (DESIGN.md §8).
+on:
+  push:
+  pull_request:
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    env:
+      UV_TORCH_BACKEND: cpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install (CPU torch)
+        run: |
+          uv venv --python 3.12
+          uv pip install --index-url https://download.pytorch.org/whl/cpu torch
+          uv pip install -e . --group dev
+      - name: ruff lint
+        run: uv run --no-sync ruff check .
+      - name: ruff format
+        run: uv run --no-sync ruff format --check .
+      - name: mypy
+        run: uv run --no-sync mypy
+      - name: unit tests
+        run: uv run --no-sync pytest tests/unit -q
