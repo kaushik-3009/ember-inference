@@ -24,7 +24,7 @@ kernels) serving Qwen3-0.6B and Qwen3.5-0.8B on a single NVIDIA GPU.
 | M6 | Speculative decoding + quantization | | | |
 | M7 | Full benchmark report | | | |
 
-Status: M0–M3 done; next M3.5. Continuous batching cut chat p99 TTFT at 0.25 req/s from 25 s to 0.52 s (EVIDENCE E-10), but Ember still trails llama.cpp, and per-token latency rose. The learning guide explains why.
+Status: M0–M3 done; next M3.5. Continuous batching cut chat p99 TTFT at 0.25 req/s from 25 s to 0.52 s (EVIDENCE E-10), but Ember still trails llama.cpp. Profiling (E-11) shows decode is bound by Python kernel launches, not the GPU. The learning guide explains why.
 
 ## Dev setup (WSL2 / Linux)
 

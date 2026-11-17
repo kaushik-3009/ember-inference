@@ -188,18 +188,26 @@ A long request needs ~37 blocks, and the pool has 143, so only about **4 fit at 
 traces show exactly 4 running in every long run. When *memory* is the limit, smarter scheduling
 can't create room: long TTFT and throughput are about the same as M2.
 
-**What got worse: time per output token.** At 0.25 req/s chat, TPOT p50 rose from 50.7 to
-67.7 ms; on long prompts from ~57 to ~135 ms. Two likely reasons, not yet profiled:
+**What looked worse, and the profiling that corrected it.** The first benchmark (E-10) showed
+higher time-per-token than M2 (chat 51 → 68 ms; long 57 → 135 ms). I guessed two causes:
+more rows per step, and prompts prefilled in the same step as everyone's decode token.
+Profiling (E-11) tested both guesses:
 
-1. more sequences share each step, and each adds attention work;
-2. a newly admitted prompt is prefilled *in the same step* as everyone's decode token. A 600-token
-   prefill takes 380 ms, and every decoding sequence waits that long for its next token.
+- **The GPU is mostly waiting.** Each decode step launches ~1,800–1,950 small GPU operations
+  from Python. The GPU finishes each one faster than Python can launch the next: inside the
+  server, the wait for the GPU at the end of a step is ~0.1 ms. So a decode step costs ~60 ms
+  whether 1 or 7 sequences run. This is **host-bound** (or launch-bound) execution.
+- **The paged step is not slower than M2's.** Measured in isolation they cost about the same,
+  and paged is faster at 8 rows × 400 context.
+- **Prefill-in-step is real but modest.** Steps that carry a long prompt take ~378 ms, and
+  they're 17% of decoding time on the long workload (3% on chat).
+- **The big E-10 long-prompt slowdown didn't reproduce.** Three reruns gave 80–97 ms per token,
+  not 138. Because the engine is host-bound, its speed follows whatever the CPU is doing, and
+  near full load, queueing magnifies small slowdowns into large waiting times. Lesson: one run
+  is not a measurement. Future serving claims get ≥3 repeats.
 
-This is the classic **throughput/latency trade-off** of continuous batching. The standard fixes
-are the next milestones:
-
-- **chunked prefill** (M5): split a long prompt into pieces so decodes keep flowing;
-- **a paged-attention kernel and CUDA graphs** (M4): make each step cheaper.
+The fix for a launch-bound loop is **CUDA graphs** (M4): record the ~1,900 launches once, then
+replay them with a single call.
 
 **fp32 vs fp16 KV.** With fp32 KV the pool holds half as many tokens (1,136), and everything got
 worse (offline chat 29.9 tok/s, more preemptions). A microbenchmark showed one step costs the
@@ -223,3 +231,6 @@ gap.
 6. Recompute vs swap: what does each cost, and when would you choose swap?
 7. Why is the KV pool allocated once at startup instead of per request?
 8. Why do fp32 KV results need to be *exact*, while fp16 KV results get a tie exemption?
+9. The GPU waits ~0.1 ms per decode step, yet a step takes ~60 ms. Where does the time go, and
+   why would making the GPU kernels faster barely help?
+10. Why can one benchmark run be misleading near full load, even if the code didn't change?

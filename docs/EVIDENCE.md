@@ -279,7 +279,7 @@ Common to E-1 through E-4:
     that can flip a near-tie. The test prints the reference margin if it ever does.
   - Only 32 generated tokens per prompt.
 
-### E-10: M3 serving — continuous batching cuts chat p99 TTFT from 25 s to 0.52 s at 0.25 req/s and doubles offline throughput; no gain on long prompts (KV-capacity-bound); TPOT got worse
+### E-10: M3 serving — continuous batching cuts chat p99 TTFT from 25 s to 0.52 s at 0.25 req/s and doubles offline throughput; no gain on long prompts (KV-capacity-bound). TPOT claim corrected in E-11
 - Date: 2026-11-17. Engine code: `db27182`. The result JSONs after the first one show
   `git_dirty: true`; the only tracked change during the runs was `docs/STORIES.md` (prose).
   GPU, driver and OS as E-1. Machine otherwise idle (only file writes in an editor).
@@ -347,6 +347,75 @@ Common to E-1 through E-4:
   - nvidia-smi reported the idle-throttle reason in 20–95% of clock samples (most in the fp32 KV
     runs). That suggests GPU idle time inside steps (host overhead), but it has not been profiled.
   - Single run per configuration; no repeat variance.
+- **Correction (2026-11-17, see E-11):**
+  - The long-workload rows above did not reproduce. Two reruns of long @0.5 req/s gave TPOT p50
+    80.1 and 97.2 ms and TTFT p99 7.3 and 6.9 s, against 138.3 ms and 22.8 s here.
+  - The claim "TPOT got worse than M2" is **not established**. In isolation the paged decode
+    step costs the same as M2's; the in-server step time varies by about ±25% over minutes,
+    because the engine is host-bound.
+  - The chat improvements (TTFT, throughput, capacity) are much larger than that noise, and
+    stand.
+
+### E-11: The M3 decode step is host-bound (GPU waits on Python launches); paged ≈ static step cost; prefill-in-step costs 17% of decode time on long prompts
+- Date: 2026-11-17. Commits:
+  - `3a5a635`: profiler (clean);
+  - `5caca70`: engine with `EMBER_STEP_TRACE` (clean); the trace writes host timestamps only
+    and adds no syncs.
+- GPU, driver and OS as E-1.
+- **(a) Isolated step profile.** `python -m bench.profile_step --iters 20`, raw
+  `bench/results/profile_step_20261117T081551Z.json`.
+  - Method: phases timed with syncs. Then an unsynchronized loop, as the engine runs it.
+    GPU busy time is the sum of the profiler's raw kineto device records (one per
+    kernel/memcpy), so nested ops are not double-counted.
+  - Results: unsynced wall ms per step / GPU busy ms (busy %) / device ops per step.
+
+    | Step | M3 paged (fp16 KV) | M2 static (fp32 slab) |
+    |---|---|---|
+    | decode 1 row, ctx 128 | 50.2 / 18.8 (37%) / 1,823 | 60.0 / 18.4 (31%) / 1,639 |
+    | decode 1 row, ctx 400 | 58.8 / 20.2 (34%) / 1,823 | 52.8 / 19.5 (37%) / 1,639 |
+    | decode 8 rows, ctx 128 | 67.7 / 34.4 (51%) / 1,890 | 59.1 / 39.8 (67%) / 1,706 |
+    | decode 8 rows, ctx 400 | 69.1 / 53.2 (77%) / 1,890 | 78.8 / 70.9 (90%) / 1,706 |
+    | decode 13 rows, ctx 400 | 102.3 / 68.7 (67%) / 1,947 | — |
+    | prefill 520 alone | 349.5 / 345.3 (99%) / 1,879 | — |
+    | decode 8×400 + prefill 520 | 383.5 / 376.7 (98%) / 2,368 | — |
+    | decode 8×400 + prefill 128 | 137.1 / 128.7 (94%) / 2,536 | — |
+
+    Building step inputs takes 0.7–3.8 ms; sampling plus `.tolist()` 0.5–2.3 ms. Clocks:
+    SM median 1,605 MHz (min 405), idle-throttle reason in 32% of samples.
+- **(b) In-server step traces.** `EMBER_STEP_TRACE=... scripts/bench_serving.sh ember m3-trace
+  <rate>` with `WORKLOADS=long` @0.5 and `WORKLOADS=chat` @0.25, one fresh server each, 32
+  requests, same E-8 workloads. Raw: `bench/results/steptrace_m3-trace_*.tsv` and
+  `loadgen_m3-trace_*.json`.
+  - The GPU wait (`.tolist()`) has a median of **0.1 ms**. The GPU finishes before Python
+    finishes launching the step, so the whole step time is host time.
+  - Pure decode steps: median **59 ms (long)** and **66 ms (chat)**, flat in rows from 1 to 7.
+  - Steps containing a prefill: 39 of 871 (long, median 531 prefill tokens, **378 ms**) and 33
+    of 1,878 (chat, median 119 tokens, 113 ms). Weighted by decoding rows, they are **17%** of
+    decode-row time on long and **3%** on chat.
+  - Client results of these runs: long @0.5 TTFT p50/p99 439/7,256 ms, TPOT p50/p99
+    80.1/111.5 ms; chat @0.25 TTFT 165/516 ms, TPOT 69.3/99.0 ms.
+- **(c) Same server, chat then long** (`m3-seq`: chat offline, chat @0.5, long offline,
+  long @0.5; raw `steptrace_m3-seq.tsv`, `loadgen_m3-seq_*.json`):
+  - long @0.5 TTFT 1,174/6,913 ms, TPOT 97.2/119.5 ms;
+  - chat @0.5 TTFT p99 1,121 ms, TPOT p99 105.1 ms (E-10: 519 / 96.1);
+  - median pure-decode step time over the server's life: 55–93 ms by segment, with no
+    monotone drift.
+- **Conclusions:**
+  1. Decode is bound by kernel-launch and host overhead (~1,800–1,950 device ops per step,
+     ~30 µs each), not by the GPU. That makes **CUDA graphs (M4) the main decode lever**.
+     Fewer, fused kernels (paged attention, M4) come second.
+  2. Paging did not make the step slower. It adds ~11–14% more device ops than M2, and is
+     faster at 8 rows × ctx 400 because the gather replaces the slab's full-length attention.
+  3. Prefill sharing a step with decodes costs 17% of decode time on long prompts. Chunked
+     prefill (M5) bounds it.
+  4. **Single serving runs are noisy at this scale.** Host speed varies, and near saturation
+     queueing amplifies it. E-10's long rows are an outlier. Later serving claims need ≥3
+     repeats.
+- Limitations:
+  - The "~30 µs per op" figure is wall ÷ ops, not a measured launch latency.
+  - One more traced long run was made and discarded: its trace file was empty (64 KB buffer,
+    killed server; fixed in `5caca70`).
+  - The cause of the slow E-10 long runs is unknown.
 
 ## Pending runs
 
@@ -355,5 +424,5 @@ Common to E-1 through E-4:
 | 7B/8B golden tests + serving benchmark | ≥16 GB GPU | `scripts/accept.sh --model <8B>` (M7) | PENDING |
 | vLLM fp32 on this GPU (precision-matched to Ember M1–M3) | time only | `VLLM_DTYPE=float32 ENGINES=vllm scripts/bench_compare.sh m2-fp32` (KV size may need lowering) | PENDING |
 | Profiles explaining vLLM's ~200 ms TPOT and llama.cpp's prefill rate | Nsight / torch profiler | — | PENDING |
-| Profile of the M3 TPOT regression (decode rows vs prefill-in-step) and of the idle-throttle samples | torch profiler | — | PENDING |
-| Repeat runs of E-10 for variance (the 0.25 vs 0.5 req/s SLO inversion) | time only | `ENGINES=ember scripts/bench_compare.sh m3-rep` | PENDING |
+| Profile of the M3 TPOT regression (decode rows vs prefill-in-step) | torch profiler | `python -m bench.profile_step` + `EMBER_STEP_TRACE` | DONE → E-11 |
+| Repeat runs of E-10 for variance (≥3 per point; long @0.5 has 3 runs, see E-11) | time only | `ENGINES=ember scripts/bench_compare.sh m3-rep` | PENDING |

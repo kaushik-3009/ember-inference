@@ -197,9 +197,9 @@ interviewer is likely to ask, plus short answers.
     reserves 2.0× less KV.
   - **Non-win:** long prompts. Only ~4 fit in the 2,288-token pool, so the bottleneck is memory,
     not scheduling.
-  - **Regression:** TPOT rose (chat p50 51 → 68 ms). New prompts are prefilled in the same step
-    as everyone's decode token, so decoders stall behind a 380 ms prefill. The textbook fix is
-    chunked prefill, already planned for M5.
+  - **Apparent regression:** TPOT rose (chat p50 51 → 68 ms). My first explanation was
+    prefill-in-step stalls. Profiling later showed that's only part of it, and the long-prompt
+    numbers were an outlier (S10).
   - **fp32 vs fp16 KV:** a microbenchmark showed equal step cost, so fp32 KV's poor serving
     numbers come purely from having half the capacity.
 - **Follow-ups.**
@@ -207,3 +207,34 @@ interviewer is likely to ask, plus short answers.
     regression would hide the reason chunked prefill exists.
   - *What would you profile first?* The decode step with prefill vs without, and the
     nvidia-smi idle-throttle samples. Both are listed as PENDING in EVIDENCE.md.
+
+## S10. Profiling a "regression" until it mostly disappeared
+
+- **Situation.** After M3, the benchmark showed time per output token up vs M2 (long prompts
+  57 → 135 ms). I had a plausible story ready (prefills stall decodes) and was about to write
+  it down as the cause.
+- **Task.** Find out where a step's time really goes before claiming a cause.
+- **Action.**
+  - **A step profiler.** Times build/forward/sample, then measures GPU busy time from the
+    profiler's raw per-kernel records (summing per-op totals double-counts nested ops, a bug
+    that had already retired an earlier script). It runs M2's step at the same shapes for an
+    apples-to-apples comparison.
+  - **An in-server step trace** (`EMBER_STEP_TRACE`). Host timestamps only, so it doesn't
+    change what it measures. It records per step: rows, prefill tokens, gap, launch, GPU wait
+    and output handling. The first version lost its data when the benchmark killed the server
+    (buffered writes), so it is now line-buffered.
+  - Re-ran the suspicious workload three times, and once after a chat workload on the same
+    server, to test the "server state degrades" hypothesis.
+- **Result (E-11).**
+  - The GPU wait per step is 0.1 ms: decode is **launch-bound**. About 1,900 kernel launches
+    from Python set a ~60 ms floor regardless of batch size.
+  - The paged step costs the same as M2's in isolation.
+  - Prefill-in-step is real but only 17% of decode time on long prompts.
+  - The 135 ms figure didn't reproduce (80–97 ms on reruns). I corrected E-10 in place with
+    a dated note, rather than deleting it.
+- **Follow-ups.**
+  - *What's the fix?* CUDA graphs (record the launches once, replay with one call). They're
+    M4, and now have a measured justification: GPU busy is only 34–77% of a decode step.
+  - *What did you learn about benchmarking?* A host-bound engine's speed follows the CPU's
+    moment-to-moment state, and near saturation queueing amplifies it. Single runs aren't
+    evidence; claims now need ≥3 repeats.
