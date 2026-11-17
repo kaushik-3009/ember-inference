@@ -12,8 +12,10 @@ preempted and later recomputed); nothing is ever allocated per request on the GP
 
 from __future__ import annotations
 
+import os
 import queue
 import time
+from typing import TextIO
 
 import torch
 
@@ -24,6 +26,14 @@ from ember.kv.paged import PagedKVCache, SeqChunk, build_step_inputs
 from ember.model.qwen3 import Qwen3Model
 from ember.sampling import SamplerState, SamplingParams, sample
 from ember.tokenizer import Tokenizer
+
+TRACE_COLUMNS = (
+    "t", "decode_rows", "prefill_tokens",
+    "gap_ms",  # engine-thread time between steps (inbox, cancellations, scheduling, GIL waits)
+    "launch_ms",  # host time to build inputs and launch every kernel of the step
+    "wait_ms",  # waiting for the GPU to finish (the .tolist() sync)
+    "accept_ms",  # host time to detokenize, check stops and hand outputs to the server
+)  # fmt: skip
 
 
 class ContinuousBatchEngine(EngineBase):
@@ -68,6 +78,13 @@ class ContinuousBatchEngine(EngineBase):
             self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len
         )
         self.debug_checks = False  # tests turn this on: scheduler invariants after every step
+        # Optional per-step trace for profiling (EMBER_STEP_TRACE=path.tsv): host-side phase
+        # times without extra syncs, so tracing does not change the timing it measures.
+        self._trace: TextIO | None = None
+        self._last_step_end: float | None = None
+        if path := os.environ.get("EMBER_STEP_TRACE"):
+            self._trace = open(path, "w", buffering=1 << 16)  # noqa: SIM115
+            self._trace.write("\t".join(TRACE_COLUMNS) + "\n")
         log.info(
             "paged KV: %d blocks x %d tokens (%s) = %.0f MiB, %d tokens; activations reserved"
             " %.0f MiB",
@@ -205,11 +222,31 @@ class ContinuousBatchEngine(EngineBase):
         self.scheduler.on_step_done(plan)
         sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]
         seqs: list[Seq] = [ss.payload for ss in sampled]
-        next_ids = sample(logits, [s.sampler for s in seqs], [s.tokens for s in seqs]).tolist()
+        next_tensor = sample(logits, [s.sampler for s in seqs], [s.tokens for s in seqs])
+        t1 = time.monotonic()  # every kernel of the step is launched (none waited for yet)
+        next_ids = next_tensor.tolist()  # the step's only host<->device sync
+        t2 = time.monotonic()
         for ss, s, tok in zip(sampled, seqs, next_ids, strict=True):
             self._accept(s, tok)
             if s.done:
                 self.scheduler.finish(ss)
-        self.metrics.step_time.observe(time.monotonic() - t0)
+        t3 = time.monotonic()
+        self.metrics.step_time.observe(t3 - t0)
+        if self._trace is not None:
+            gap = (t0 - self._last_step_end) * 1e3 if self._last_step_end is not None else 0.0
+            self._trace.write(
+                "\t".join(
+                    [f"{t0:.4f}", str(plan.num_decode_tokens), str(plan.num_prefill_tokens)]
+                    + [f"{x:.2f}" for x in (gap, (t1 - t0) * 1e3, (t2 - t1) * 1e3, (t3 - t2) * 1e3)]
+                )
+                + "\n"
+            )
+        self._last_step_end = t3
         if self.debug_checks:
             self.scheduler.check()
+
+    def shutdown(self) -> None:
+        super().shutdown()
+        if self._trace is not None:
+            self._trace.close()
+            self._trace = None
