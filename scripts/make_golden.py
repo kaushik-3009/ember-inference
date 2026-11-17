@@ -21,6 +21,7 @@ import datetime as dt
 import json
 import platform
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -43,12 +44,24 @@ def main() -> None:
 
     prompts = json.loads((REPO / "tests/golden/prompts.json").read_text())["prompts"]
     tok = AutoTokenizer.from_pretrained(model_dir)
-    gen_cfg = json.loads((model_dir / "generation_config.json").read_text())
-    eos = gen_cfg["eos_token_id"]
+    cfg = json.loads((model_dir / "config.json").read_text())
+    gen_path = model_dir / "generation_config.json"
+    gen_cfg = json.loads(gen_path.read_text()) if gen_path.exists() else {}
+    if "eos_token_id" in gen_cfg:
+        eos = gen_cfg["eos_token_id"]
+    else:  # Qwen3.5 ships no generation_config: config eos + the tokenizer's (<|im_end|>)
+        eos = cfg.get("text_config", cfg)["eos_token_id"]
+        eos = [tok.eos_token_id] + [e for e in (eos if isinstance(eos, list) else [eos])
+                                    if e != tok.eos_token_id]  # fmt: skip
     eos = eos if isinstance(eos, list) else [eos]
 
     torch.manual_seed(0)
-    model = AutoModelForCausalLM.from_pretrained(
+    if cfg["model_type"] == "qwen3_5":  # multimodal checkpoint: load the text model only
+        model_cls: Any = transformers.Qwen3_5ForCausalLM
+    else:
+        model_cls = AutoModelForCausalLM
+    # Loaded on CPU, then moved (no `accelerate`); fp32 Qwen3.5 text weights are 2.8 GiB.
+    model = model_cls.from_pretrained(
         model_dir, dtype=torch.float32, attn_implementation="eager"
     ).to(args.device)
     model.eval()
@@ -67,6 +80,9 @@ def main() -> None:
         with torch.inference_mode():
             out = model.generate(
                 x,
+                # Explicit mask: without it generate infers padding from pad_token_id, and
+                # Qwen3.5's fallback pad (<|im_end|>) occurs in every chat prompt.
+                attention_mask=torch.ones_like(x),
                 max_new_tokens=MAX_NEW,
                 do_sample=False,
                 eos_token_id=eos,

@@ -17,6 +17,7 @@ checked against Hugging Face fp32 golden fixtures. Batched serving is M3.5c.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -141,7 +142,18 @@ class Qwen35Config:
 
     @classmethod
     def from_dir(cls, model_dir: str | Path) -> Qwen35Config:
-        return cls.from_dict(json.loads((Path(model_dir) / "config.json").read_text()))
+        """Stop tokens: the config's eos (<|endoftext|>) plus the tokenizer's eos_token
+        (<|im_end|>, which ends a chat turn). Qwen3.5 ships no generation_config.json."""
+        model_dir = Path(model_dir)
+        c = cls.from_dict(json.loads((model_dir / "config.json").read_text()))
+        tok_cfg_path = model_dir / "tokenizer_config.json"
+        if tok_cfg_path.exists():
+            tok_cfg = json.loads(tok_cfg_path.read_text())
+            eos_text = tok_cfg.get("eos_token")
+            for tid, spec in tok_cfg.get("added_tokens_decoder", {}).items():
+                if spec.get("content") == eos_text and int(tid) not in c.eos_token_ids:
+                    c = dataclasses.replace(c, eos_token_ids=(int(tid), *c.eos_token_ids))
+        return c
 
 
 # ---- weights --------------------------------------------------------------------------------
