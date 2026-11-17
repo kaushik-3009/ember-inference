@@ -1,0 +1,350 @@
+"""Client-side load generator for any OpenAI-compatible /v1/chat/completions server.
+
+    python -m bench.loadgen --url http://127.0.0.1:8000 --workload chat --num-requests 64 \
+        --rate 2 --label ember-m2
+
+Measures, per request, client-side (DESIGN.md section 7): TTFT, chunk ITL, TPOT, E2E. Aggregates
+p50/p99, output throughput over the measurement window, and failures (incl. HTTP 429).
+
+Workloads are synthetic and seeded so every engine sees the same requests:
+  chat:    prompt ~ lognormal (median 128, clipped 16..512 words), output ~ lognormal
+           (median 128, clipped 16..256 tokens). A stand-in for ShareGPT-style chat until M7
+           replays the real dataset.
+  long:    long-prompt summarization: prompt 700..900 words, output 64 tokens.
+Outputs use ignore_eos + max_tokens so output lengths are identical across engines.
+Arrivals are Poisson at --rate req/s, or all at t=0 with --rate inf (offline throughput).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import math
+import random
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+import httpx
+
+from bench.envinfo import ClockSampler, write_result
+
+WORDS = [
+    "the",
+    "of",
+    "and",
+    "to",
+    "in",
+    "is",
+    "was",
+    "for",
+    "on",
+    "that",
+    "with",
+    "as",
+    "by",
+    "at",
+    "from",
+    "his",
+    "her",
+    "this",
+    "which",
+    "or",
+    "had",
+    "not",
+    "are",
+    "but",
+    "were",
+    "an",
+    "they",
+    "one",
+    "their",
+    "all",
+    "she",
+    "been",
+    "has",
+    "more",
+    "when",
+    "will",
+    "would",
+    "there",
+    "what",
+    "about",
+    "if",
+    "out",
+    "up",
+    "into",
+    "so",
+    "can",
+    "time",
+    "only",
+    "other",
+    "new",
+    "some",
+    "could",
+    "these",
+    "two",
+    "may",
+    "first",
+    "then",
+    "do",
+    "any",
+    "like",
+    "my",
+    "now",
+    "over",
+    "such",
+    "our",
+    "man",
+    "me",
+    "even",
+    "most",
+    "made",
+    "after",
+    "also",
+    "did",
+    "many",
+    "before",
+    "must",
+    "through",
+    "back",
+    "years",
+    "where",
+    "much",
+    "your",
+    "way",
+    "well",
+    "down",
+    "should",
+    "because",
+    "each",
+    "just",
+    "those",
+    "people",
+    "how",
+    "too",
+    "little",
+    "state",
+    "good",
+    "very",
+    "make",
+    "world",
+    "still",
+    "own",
+    "see",
+    "men",
+    "work",
+    "long",
+    "get",
+    "here",
+    "between",
+    "both",
+    "life",
+    "being",
+    "under",
+    "never",
+    "day",
+    "same",
+    "another",
+    "know",
+    "while",
+    "last",
+    "might",
+    "us",
+    "great",
+    "old",
+    "year",
+    "off",
+    "come",
+    "since",
+    "against",
+    "go",
+    "came",
+    "right",
+    "used",
+    "take",
+    "three",
+]
+
+
+@dataclass
+class Spec:
+    prompt: str
+    max_tokens: int
+
+
+@dataclass
+class Result:
+    ok: bool
+    status: int
+    ttft: float | None = None
+    e2e: float | None = None
+    chunk_gaps: list[float] = field(default_factory=list)
+    output_tokens: int = 0
+    prompt_tokens: int = 0
+    finish_reason: str | None = None
+    error: str | None = None
+
+
+def make_workload(name: str, n: int, seed: int) -> list[Spec]:
+    rng = random.Random(seed)
+
+    def text(k: int) -> str:
+        return " ".join(rng.choice(WORDS) for _ in range(k))
+
+    specs = []
+    for _ in range(n):
+        if name == "chat":
+            p = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 512))
+            o = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 256))
+            specs.append(Spec(f"Continue this text: {text(p)}", o))
+        elif name == "long":
+            specs.append(
+                Spec(f"Summarize the following document.\n\n{text(rng.randint(700, 900))}", 64)
+            )
+        else:
+            raise ValueError(name)
+    return specs
+
+
+async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Result:
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": spec.prompt}],
+        "max_tokens": spec.max_tokens,
+        "temperature": 0,
+        "stream": True,
+        "ignore_eos": True,
+        "stream_options": {"include_usage": True},
+    }
+    t0 = time.perf_counter()
+    res = Result(ok=False, status=0)
+    last = None
+    try:
+        async with client.stream("POST", f"{url}/v1/chat/completions", json=body) as r:
+            res.status = r.status_code
+            if r.status_code != 200:
+                res.error = (await r.aread()).decode()[:200]
+                return res
+            async for line in r.aiter_lines():
+                if not line.startswith("data: ") or line == "data: [DONE]":
+                    continue
+                d = json.loads(line[6:])
+                if d.get("usage"):
+                    res.output_tokens = d["usage"].get("completion_tokens", 0)
+                    res.prompt_tokens = d["usage"].get("prompt_tokens", 0)
+                ch = d.get("choices") or []
+                if ch and ch[0].get("finish_reason"):
+                    res.finish_reason = ch[0]["finish_reason"]
+                if ch and ch[0].get("delta", {}).get("content"):
+                    now = time.perf_counter()
+                    if res.ttft is None:
+                        res.ttft = now - t0
+                    elif last is not None:
+                        res.chunk_gaps.append(now - last)
+                    last = now
+        res.e2e = time.perf_counter() - t0
+        res.ok = res.ttft is not None and res.finish_reason in ("length", "stop")
+        if not res.ok and res.error is None:
+            res.error = f"finish_reason={res.finish_reason} ttft={res.ttft}"
+    except (httpx.HTTPError, json.JSONDecodeError) as exc:
+        res.error = repr(exc)[:200]
+    return res
+
+
+def pct(xs: list[float], q: float) -> float | None:
+    if not xs:
+        return None
+    s = sorted(xs)
+    return s[min(len(s) - 1, max(0, math.ceil(q / 100 * len(s)) - 1))]
+
+
+async def run(
+    url: str, model: str, specs: list[Spec], rate: float, seed: int, concurrency: int
+) -> tuple[list[Result], float]:
+    rng = random.Random(seed + 1)
+    limits = httpx.Limits(max_connections=concurrency, max_keepalive_connections=concurrency)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(600.0), limits=limits) as client:
+        tasks = []
+        t0 = time.perf_counter()
+        for spec in specs:
+            tasks.append(asyncio.create_task(one(client, url, model, spec)))
+            if math.isfinite(rate):
+                await asyncio.sleep(rng.expovariate(rate))
+        results = await asyncio.gather(*tasks)
+        return list(results), time.perf_counter() - t0
+
+
+def summarize(results: list[Result], wall: float) -> dict[str, Any]:
+    ok = [r for r in results if r.ok]
+    ttft = [r.ttft for r in ok if r.ttft is not None]
+    gaps = [g for r in ok for g in r.chunk_gaps]
+    tpot = [(r.e2e - r.ttft) / (r.output_tokens - 1) for r in ok
+            if r.e2e is not None and r.ttft is not None and r.output_tokens > 1]  # fmt: skip
+    out_tokens = sum(r.output_tokens for r in ok)
+
+    def ms(x: float | None) -> float | None:
+        return None if x is None else x * 1e3
+
+    return {
+        "requests": len(results),
+        "succeeded": len(ok),
+        "failed": len(results) - len(ok),
+        "http_429": sum(1 for r in results if r.status == 429),
+        "wall_s": wall,
+        "output_tokens": out_tokens,
+        "output_tok_s": out_tokens / wall if wall else None,
+        "ttft_ms_p50": ms(pct(ttft, 50)),
+        "ttft_ms_p99": ms(pct(ttft, 99)),
+        "itl_ms_p50": ms(pct(gaps, 50)),
+        "itl_ms_p99": ms(pct(gaps, 99)),
+        "tpot_ms_p50": ms(pct(tpot, 50)),
+        "tpot_ms_p99": ms(pct(tpot, 99)),
+        "e2e_ms_p50": ms(pct([r.e2e for r in ok if r.e2e], 50)),
+        "mean_tokens_per_chunk": (out_tokens / max(1, sum(len(r.chunk_gaps) + 1 for r in ok))),
+        "first_errors": [r.error for r in results if r.error][:3],
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--url", default="http://127.0.0.1:8000")
+    ap.add_argument("--model", default="qwen3-0.6b")
+    ap.add_argument("--workload", default="chat", choices=["chat", "long"])
+    ap.add_argument("--num-requests", type=int, default=64)
+    ap.add_argument(
+        "--rate", type=float, default=float("inf"), help="req/s (Poisson); inf = all at t=0"
+    )
+    ap.add_argument("--concurrency", type=int, default=256, help="client connection cap")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--warmup", type=int, default=4)
+    ap.add_argument("--label", required=True)
+    args = ap.parse_args()
+
+    warm = make_workload(args.workload, args.warmup, seed=999)
+    asyncio.run(run(args.url, args.model, warm, float("inf"), 0, args.concurrency))
+    specs = make_workload(args.workload, args.num_requests, args.seed)
+    sampler = ClockSampler()
+    with sampler:
+        results, wall = asyncio.run(
+            run(args.url, args.model, specs, args.rate, args.seed, args.concurrency)
+        )
+    summary = summarize(results, wall)
+    summary["clocks"] = sampler.summary()
+    path = write_result(
+        f"loadgen_{args.label}",
+        {"args": {k: str(v) for k, v in vars(args).items()}, "summary": summary,
+         "per_request": [asdict(r) | {"chunk_gaps": None} for r in results]},
+    )  # fmt: skip
+    keys = ("succeeded", "failed", "http_429", "output_tok_s", "ttft_ms_p50", "ttft_ms_p99",
+            "itl_ms_p50", "itl_ms_p99", "tpot_ms_p50", "tpot_ms_p99")  # fmt: skip
+    print(args.label, args.workload, f"rate={args.rate}",
+          " ".join(f"{k}={summary[k]:.1f}" if isinstance(summary[k], float) else f"{k}={summary[k]}" for k in keys))  # fmt: skip
+    print(f"raw: {path}")
+    if summary["failed"]:
+        print("errors:", summary["first_errors"])
+
+
+if __name__ == "__main__":
+    main()
