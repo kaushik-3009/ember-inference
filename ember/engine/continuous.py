@@ -83,7 +83,8 @@ class ContinuousBatchEngine(EngineBase):
         self._trace: TextIO | None = None
         self._last_step_end: float | None = None
         if path := os.environ.get("EMBER_STEP_TRACE"):
-            self._trace = open(path, "w", buffering=1 << 16)  # noqa: SIM115
+            # Line-buffered: the server may be killed, and a write per ~50 ms step is negligible.
+            self._trace = open(path, "w", buffering=1)  # noqa: SIM115
             self._trace.write("\t".join(TRACE_COLUMNS) + "\n")
         log.info(
             "paged KV: %d blocks x %d tokens (%s) = %.0f MiB, %d tokens; activations reserved"
