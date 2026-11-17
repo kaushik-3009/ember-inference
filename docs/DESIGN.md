@@ -1,6 +1,6 @@
 # Ember — Design
 
-Status: draft v1 (2026-11-17). Owner: repo author. This document comes before the code and is
+Status: draft v1 (2026-11-17). Plain-language companion: [docs/learn/](learn/README.md). Owner: repo author. This document comes before the code and is
 updated whenever a milestone changes the design. Each significant tradeoff has an ADR in
 [`docs/ADR/`](ADR/). Every number meant for a resume goes in [`docs/EVIDENCE.md`](EVIDENCE.md).
 
