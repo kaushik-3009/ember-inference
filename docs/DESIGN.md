@@ -350,7 +350,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   wired up, hosted CI (CPU), model download script, **measured** HBM bandwidth and FP16/FP32 GEMM
   peak microbenchmarks recorded in EVIDENCE.md.
   *Exit:* `scripts/gate.sh` runs green with empty test suites; peaks recorded.
-- [ ] **M1 — Correct single-sequence forward + greedy decode (Qwen3-0.6B).** safetensors loader
+- [x] **M1 — Correct single-sequence forward + greedy decode (Qwen3-0.6B).** (done 2026-11-17; EVIDENCE E-5, E-6) safetensors loader
   (tied-embedding dedup), RMSNorm, RoPE, GQA attention with QK-norm, SwiGLU, contiguous KV
   cache, greedy loop, tokenizer + chat template. Golden fixtures for Qwen3-0.6B.
   *Exit:* logits within tolerance, 50/50 prompts exact greedy match (with the tie rule in fp16),

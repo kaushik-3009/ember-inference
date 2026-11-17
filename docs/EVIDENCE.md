@@ -125,6 +125,64 @@ Common to E-1 through E-4:
   (M ≤ 32) are not measured for Triton yet (M3.5 / M4). This is a smoke kernel, not the
   engine's GEMM.
 
+### E-5: Qwen3-0.6B fp32 forward pass matches HF transformers bit-for-bit; 50/50 greedy prompts exact
+- Date: 2026-11-17. Commit: `81e3334` (clean tree).
+- Hardware/software: as E-1–E-4. Reference: transformers 5.23.0, eager attention, fp32 weights
+  and activations on the same GPU (`tests/golden/fixtures/qwen3-0.6b/meta.json`). Model revision
+  `Qwen/Qwen3-0.6B@c1899de289a04d12100db370d81485cdf75e47ca`.
+- Commands: `python scripts/make_golden.py --model-dir ~/models/qwen3-0.6b --out tests/golden/fixtures/qwen3-0.6b`
+  (fixtures generated once), then `python -m pytest tests/golden -q -s`.
+- Input: 50 prompts (30 raw text, 20 chat-templated with `enable_thinking=False`; 4–43 prompt
+  tokens) × up to 32 greedy tokens (stopping at EOS). Logit comparison on the first 8 prompts:
+  full vocabulary (151,936) at the last position, plus HF's top-32 tokens at every position.
+- Raw result: `53 passed in 92.37s`. Logits max |Δ| = **0.000e+00** at the last position (full
+  vocab) and for the top-32 at all positions. Greedy: **50/50 prompts identical**. This includes
+  prompt 6, whose smallest HF top-1/top-2 margin is 0.0004 logits, and prompt 49 at 0.0039.
+  Tokenizer + chat template: the ids and rendered text match HF on all 50.
+  CPU unit tier (`pytest tests/unit`): 18 passed. A tiny random-init Qwen3 matches HF within
+  atol 1e-5 on CPU, including chunked prefill in 4 different chunkings.
+- Limitations: bit-exactness holds because our fp32 path issues the same cuBLAS calls as HF's
+  eager path on the same GPU. It shows the math and operation order match. It does not show
+  robustness to different kernels: that is the job of the fp16-storage tolerance tier
+  (ADR-0003/0007) from M3.5 on. The prompts are short (≤ 43 tokens); long-context positions are
+  covered only by the unit tests (up to position 40,000 in the RoPE test) and the M1 benchmark.
+  Only 32 new tokens per prompt.
+
+### E-6: M1 single-stream baseline — Ember 21.5 tok/s decode at 128-token context (27–33% of bandwidth ceiling); host-bound and noisy
+- Date: 2026-11-17. Commit: `81e3334` (clean tree). Hardware/software as E-1–E-4.
+- Model / precision: Qwen3-0.6B, fp32 weights + fp32 KV (ADR-0007), batch 1, greedy.
+- Command: `python -m bench.decode_single` (defaults: prompt lengths 128 and 1024, 256 new
+  tokens, EOS ignored, 5 repeats, warmup of 128 tokens).
+- Input: synthetic prompts (uniform random token ids, seed 0).
+- Raw: `bench/results/decode_single_20261117T033823Z.json`. Medians over 5 repeats [min–max of
+  per-run decode tok/s]:
+
+  | Engine | Prefill 128 tok | Prefill 1024 tok | Decode @128 ctx | Decode @1024 ctx |
+  |---|---|---|---|---|
+  | Ember (M1) | 70.0 ms | 797.3 ms | **21.5** [16.2–23.1] | 17.1 [16.7–18.1] |
+  | HF transformers, eager | 104.5 ms | 982.0 ms | 15.9 [14.8–16.4] | 15.8 [15.1–17.0] |
+  | HF transformers, sdpa | 116.2 ms | 1005.6 ms | 16.2 [12.0–18.7] | **19.3** [18.6–20.5] |
+
+  Ember decode at the median as a fraction of measured bandwidth (bytes = 2.38 GB weights + fp32
+  KV at mid-run context): **33% at 128 context, 27% at 1024**. The derived ceiling at batch 1
+  with fp32 weights is ≈ 76 tok/s (DESIGN §1.2).
+- Diagnosis (measured, not yet profiled precisely): the decode step is **host-bound**. The SM
+  clock was sampled every 200 ms during each measurement, and the "GPU idle" throttle flag was
+  set in 35% (128 ctx) and 94% (1024 ctx) of samples. The SM clock ranged 1155–1890 MHz. An
+  earlier exploratory run (not recorded as evidence) saw 945–1890 MHz and 13.6–21.6 tok/s for
+  the same command across 3 process launches.
+- Where we lose: at 1024 context, HF sdpa (19.3) beats Ember (17.1). Our M1 attention
+  materializes `repeat_interleave`d K/V (2× the KV bytes per layer, every step) and runs
+  unfused matmul/softmax. sdpa avoids both.
+- Limitations: unlocked clocks on a laptop GPU (locking needs admin rights, not done); large
+  run-to-run spread, so differences under ~20% between engines are **not** significant here;
+  synthetic prompts; batch 1 only; fp32 everywhere; HF decode time is derived as
+  (total − separately-timed prefill), while Ember's is timed per step (each with a device sync).
+  The two methods are not identical.
+- **No claim** that Ember is faster than HF at decode. At 128 context the medians favour Ember,
+  but the ranges overlap with HF sdpa, and at 1024 sdpa wins. Prefill medians favour Ember by
+  19–40%, but that is not a claim worth making until the measurement is less noisy.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |

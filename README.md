@@ -7,7 +7,7 @@ kernels) serving Qwen3-0.6B and Qwen3.5-0.8B on a single NVIDIA GPU.
 - Decisions: [docs/ADR/](docs/ADR/)
 - Every measured number: [docs/EVIDENCE.md](docs/EVIDENCE.md)
 
-Status: M0 (foundations) in progress.
+Status: M0 and M1 done (Qwen3-0.6B fp32 forward pass matches HF bit-for-bit; 50/50 greedy prompts exact). Next: M2 (batching + HTTP API).
 
 ## Dev setup (WSL2 / Linux)
 
