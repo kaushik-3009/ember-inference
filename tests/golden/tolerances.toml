@@ -1,0 +1,10 @@
+# Frozen golden-test tolerances (ADR-0003). Change only with a commit message that says why,
+# and record the measurement that motivated it in docs/EVIDENCE.md.
+
+[qwen3-0_6b.fp32]
+# Measured 2026-11-17 (EVIDENCE E-5): our fp32 GPU path vs HF fp32 eager on the same GPU gave
+# max |diff| = 0 at every position. 1e-4 leaves room for cuBLAS heuristic changes across
+# versions while still catching any real bug (a wrong op moves logits by >= 1e-2).
+logits_max_abs = 1e-4
+# Greedy: exact token match for every prompt. fp32 has no tie exemption.
+greedy_exact = true
