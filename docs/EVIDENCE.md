@@ -510,6 +510,57 @@ Common to E-1 through E-4:
   - (c) was measured in the test run, not saved as a JSON.
   - 3 repeats bound the run-to-run spread but are not a statistical test.
 
+### E-13: Qwen3.5-0.8B hybrid forward (Gated DeltaNet + gated attention) matches HF fp32 bit-for-bit; 50/50 greedy exact in fp32 and with fp16-stored weights
+- Date: 2026-11-17. GPU, driver and OS as E-1; torch 2.11.0+cu128, transformers 5.23.0 (reference
+  only).
+- Model: `Qwen/Qwen3.5-0.8B@2fc06364715b967f1860aea9cf38778875588b17` (pinned in
+  `scripts/download.sh`, SHA-256 verified). Text model only: 752,393,024 params. Skipped:
+  vision tower (100.6 M) and MTP head (20.5 M). fp32 text weights take 2.80 GiB on the GPU.
+- **(a) bf16 → fp16 storage.** `python -m bench.fp16_exactness --model-dir ~/models/qwen3.5-0.8b`
+  at `5bbbe59` (clean). Raw: `bench/results/fp16_exactness_20261117T095502Z.json`.
+  - Of the 751,894,528 elements Ember stores in fp16, **266,897 (0.035%)** change, all with
+    |x| ≤ 7.6e-6. **0** overflow.
+  - The checkpoint's own fp32 tensors (A_log, the DeltaNet norm) would change up to 1.12 in
+    fp16. Ember keeps them in fp32.
+  - Re-run on Qwen3-0.6B with the same split (`..._095450Z.json`): stored-in-fp16 subset
+    120,378 of 751,566,848 changed, matching E-12(a).
+- **(b) Tiny random model vs HF (CPU, fp32).** `pytest tests/unit/test_qwen3_5_tiny.py
+  tests/unit/test_deltanet.py`, 20 tests.
+  - Prefill logits (1, 5, 64 and 100 tokens) match HF to ≤ 1e-5. 100 tokens covers 2 DeltaNet
+    chunks.
+  - 20 steps of greedy decode match HF `generate`, both logits and tokens.
+  - Chunked == recurrent == an independent textbook recurrence.
+  - Split prompts equal one-shot to 1e-4; incremental causal conv is exact.
+  - Lesson: HF `generate` infers an attention mask from `pad_token_id` when none is given. A
+    pad id that occurs in the prompt silently masks tokens. Both the test and `make_golden.py`
+    now pass an explicit all-ones mask.
+- **(c) Golden fixtures.** `python scripts/make_golden.py --model-dir ~/models/qwen3.5-0.8b
+  --out tests/golden/fixtures/qwen3.5-0.8b` at `fdd994c`.
+  - Reference: HF `Qwen3_5ForCausalLM` in fp32, eager, same GPU, torch fallbacks for
+    DeltaNet (no fla/causal_conv1d installed).
+  - Stop tokens: [248046 `<|im_end|>`, 248044 `<|endoftext|>`]. The model ships no
+    generation_config.
+  - Same 50 prompts as E-5, 32 new tokens each. Smallest HF top-1/top-2 margin is 0.0020
+    (prompt 36).
+- **(d) Golden results.** `pytest tests/golden/test_qwen3_5_golden.py -s` at `0100ff9`; full gate 7/7 PASS (golden 118 passed). Tolerances frozen
+  as `[qwen3_5-0_8b.*]`.
+
+  | Precision | max \|Δlogit\| last pos., full vocab | max \|Δ\| top-32, all positions | top-1 changes | greedy 50 prompts |
+  |---|---|---|---|---|
+  | fp32 weights, fp32 compute | **0** | **0** | 0 | **50/50 exact** |
+  | fp16-stored weights (W16A32) | 3.96e-5 | 8.11e-5 | 0 | **50/50 exact**, 0 tie exemptions |
+
+  - fp32 is bit-identical to HF on the same GPU, including through the chunked (UT-transform)
+    DeltaNet prefill and the recurrent decode. The reason: we mirror the reference's operation
+    order and its prefill/decode split (ADR-0010).
+  - Tokenizer + chat template (non-thinking): 50/50 identical to HF.
+- Limitations:
+  - Single-sequence reference path only. Batched serving (paged KV + state slots) is M3.5c.
+  - The reference runs DeltaNet through HF's torch fallbacks. Bit-equality with the
+    fla/causal_conv1d CUDA kernels is not claimed.
+  - No performance numbers yet.
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |

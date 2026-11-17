@@ -267,3 +267,36 @@ interviewer is likely to ask, plus short answers.
     explaining the disagreement is the finding.
   - *What would you do with more time?* CUDA graphs first. Then fuse the dequant into the
     M ≥ 4 path, where our tiles are 0.6–1.0× of cuBLAS.
+
+## S12. Porting a hybrid architecture bit-for-bit, and the test that lied
+
+- **Situation.** Qwen3.5 replaces 3 of 4 attention layers with Gated DeltaNet (linear
+  attention with a fixed-size recurrent state). None of our Qwen3 machinery covered it:
+  - a chunked "UT-transform" prefill;
+  - a causal conv with carried state;
+  - gated attention with partial RoPE;
+  - zero-centred norms;
+  - a multimodal checkpoint layout.
+- **Task.** Implement the text model from scratch and prove it correct before building
+  serving on top of it.
+- **Action.**
+  - Read the reference implementation line by line. Two decisions came out of it:
+    - Mirror its operation order *and* its phase split: chunked for prefill, recurrent for
+      decode. Equivalent maths alone would not reproduce greedy output exactly.
+    - Fold the norms' `+1` in at load time.
+  - Tested in layers: DeltaNet ops vs an independent textbook recurrence, then a tiny random
+    model vs HF, then real weights vs fixtures on the same GPU.
+  - The tiny-model decode test failed by 0.025 on the very first token. Instead of loosening
+    the tolerance, I bisected HF's own inputs. `generate` had silently masked one prompt
+    token, because my random prompt contained the pad id.
+- **Result (E-13).**
+  - fp32 logits are **bit-identical** to HF at every position; greedy **50/50**.
+  - With fp16-stored weights: max error 4e-5, still 50/50.
+  - The same pad-mask trap would have corrupted the real fixtures: Qwen3.5's fallback pad is
+    `<|im_end|>`, present in every chat prompt. Fixed in the fixture generator before it
+    could bite.
+- **Follow-ups.**
+  - *Why insist on exact rather than "close"?* Exact equality makes any future regression
+    visible at the first token. With a tolerance, a real bug in a rare path can hide.
+  - *What's hard about serving it?* The state can't be rolled back or shared like KV blocks.
+    That changes admission, preemption and prefix caching (ADR-0010, M3.5c).
