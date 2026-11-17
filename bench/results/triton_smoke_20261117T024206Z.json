@@ -1,0 +1,162 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-17T02:42:06+00:00",
+    "git_sha": "1be6ab75fd3807fc9efc246fb021792f6f721cef",
+    "git_dirty": false,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "vector_add": {
+    "n": 67108864,
+    "exact_match": true,
+    "triton_ms": 2.2654959926238427,
+    "torch_ms": 2.2836202180610514,
+    "triton_GBps": 177.73290498459755
+  },
+  "matmul_2048_fp16": {
+    "triton": [
+      {
+        "mode": "fp16 tl.dot",
+        "tile": [
+          64,
+          64,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 25.085540499005997,
+        "TFLOPS": 0.6848514659144277
+      },
+      {
+        "mode": "fp16 tl.dot",
+        "tile": [
+          128,
+          64,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 289.0673522949219,
+        "TFLOPS": 0.05943206331537636
+      },
+      {
+        "mode": "fp16 tl.dot",
+        "tile": [
+          64,
+          128,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 279.9742736816406,
+        "TFLOPS": 0.06136231360862558
+      },
+      {
+        "mode": "fp16 tl.dot",
+        "tile": [
+          64,
+          64,
+          16
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 8.259831953048707,
+        "TFLOPS": 2.0799296258877162
+      },
+      {
+        "mode": "fp16 tl.dot",
+        "tile": [
+          32,
+          64,
+          16
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 10.32173204421997,
+        "TFLOPS": 1.6644366575685803
+      },
+      {
+        "mode": "fp16 tl.dot",
+        "tile": [
+          32,
+          32,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 13.90596184363732,
+        "TFLOPS": 1.2354319231690298
+      },
+      {
+        "mode": "fp16-load/fp32-fma",
+        "tile": [
+          64,
+          64,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 7.369413562442945,
+        "TFLOPS": 2.3312396622106397
+      },
+      {
+        "mode": "fp16-load/fp32-fma",
+        "tile": [
+          128,
+          64,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 6.813864072163899,
+        "TFLOPS": 2.5213108160145814
+      },
+      {
+        "mode": "fp16-load/fp32-fma",
+        "tile": [
+          64,
+          128,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 6.575797729492187,
+        "TFLOPS": 2.6125908810955334
+      },
+      {
+        "mode": "fp16-load/fp32-fma",
+        "tile": [
+          64,
+          64,
+          16
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 7.645298914475874,
+        "TFLOPS": 2.2471154334425094
+      },
+      {
+        "mode": "fp16-load/fp32-fma",
+        "tile": [
+          32,
+          64,
+          16
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 10.329647064208984,
+        "TFLOPS": 1.663161294593136
+      },
+      {
+        "mode": "fp16-load/fp32-fma",
+        "tile": [
+          32,
+          32,
+          32
+        ],
+        "max_abs_err_vs_fp32_ref": 0.0,
+        "ms": 13.885577862079327,
+        "TFLOPS": 1.2372455330733612
+      }
+    ],
+    "cublas_ms": 41.15667247772217,
+    "cublas_TFLOPS": 0.41742609763457794
+  }
+}

@@ -27,17 +27,20 @@ and custom kernels. The engine must:
 |---|---|---|
 | GPU | NVIDIA GeForce GTX 1650 Ti (laptop), TU117, compute capability 7.5 | `nvidia-smi` 2026-11-17 |
 | VRAM | 4096 MiB total, ~220 MiB already used by the desktop (WDDM) | `nvidia-smi` |
-| Memory bus | GDDR6, max mem clock 6001 MHz → **~192 GB/s nominal** | derived, **to be measured in M0** |
-| Compute | **No tensor cores**. FP16 runs at ~2× FP32 via half2: ~3.0 TFLOPS FP32 / ~6.1 TFLOPS FP16 nominal | vendor spec, **to be measured in M0** |
+| Memory bus | GDDR6, 6001 MHz × 128-bit → ~192 GB/s nominal; **measured 181 GB/s read, ~172 GB/s copy** | nominal derived; measured in EVIDENCE E-1 |
+| Compute | **No tensor cores**. Nominal ~3.0 TFLOPS FP32 / ~6.1 FP16. **Measured cuBLAS: fp32 2.72 TFLOPS, fp16 0.42 TFLOPS**; Triton fp16-load/fp32-FMA 2.61 TFLOPS | EVIDENCE E-2, E-4 |
 | bf16 | No native bf16 math on sm_75 | architecture |
 | Driver / CUDA | 591.86 / CUDA 13.1 (driver API) | `nvidia-smi` |
 | Host | Windows 11 + WSL2 Ubuntu 26.04, 8 vCPU, 7 GiB RAM visible to WSL, 16 GiB physical | `free`, `systeminfo` |
 
 Consequences, each recorded as an ADR:
 
-- **Precision is fp16, not bf16** ([ADR-0003](ADR/0003-numerics-fp16-and-golden-reference.md)).
-  Qwen3 and Qwen3.5 ship bf16 weights. We cast to fp16 and check for overflow during the golden
-  tests.
+- **Compute is fp32; fp16 is only a storage format**
+  ([ADR-0007](ADR/0007-compute-dtype-on-tu117.md), which amends ADR-0003). Measured in M0:
+  cuBLAS fp16 runs at 0.42 TFLOPS on this chip, against 2.72 TFLOPS for fp32, and collapses to
+  ~7 GB/s at small-batch decode shapes. M1–M3 use fp32 weights. From M3.5, weights are stored in
+  fp16 (cast from the bf16 checkpoints and checked for overflow), and our Triton GEMM does fp32
+  math. KV is stored in fp16 from M3.
 - **Two models, staged** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)):
   - **Qwen3-0.6B** (Apr 2025, dense GQA + QK-norm, ~1.19 GB fp16, 112 KiB KV/token) is the
     model for **M1–M3**. It stays as the pure-transformer control afterwards.
@@ -51,9 +54,10 @@ Consequences, each recorded as an ADR:
 - **7B/8B-class models do not fit on this GPU at any precision we support.** The engine and
   harness stay hardware-agnostic. Every such run is marked **PENDING (needs ≥16 GB GPU)** in
   EVIDENCE.md and is reproducible with one command on rented hardware.
-- **Without tensor cores, compute is low**, so the compute/memory ridge point sits at a small batch.
-  We expect GEMMs at moderate batch sizes to be compute-bound much earlier than on an A100. This is
-  an interesting roofline story, not a problem to hide.
+- **Without tensor cores, compute is low.** The ridge point is 2.72 TFLOPS / 181 GB/s ≈ 15
+  FLOP/byte. In fp32, GEMMs become compute-bound at roughly M ≈ 30 tokens per step
+  (measured: `gate_up` goes from 151 GB/s at M = 32 to 3.2 TFLOPS at M = 128, E-3). This is an
+  interesting roofline story, not a problem to hide.
 - **WDDM watchdog (TDR)**. Windows can reset the GPU if one kernel runs about 2 s or longer. Long
   prefill kernels must be chunked. This is one more reason for chunked prefill.
 - **Dev platform is WSL2** ([ADR-0002](ADR/0002-dev-platform-wsl2.md)). Official Triton and vLLM
@@ -61,13 +65,16 @@ Consequences, each recorded as an ADR:
 
 ### 1.2 Derived performance ceilings (computed, not measured)
 
-**Qwen3-0.6B fp16, decode.** ≈596 M params in memory once the embedding is tied: 1.19 GB read
-per step. Batch 1: `1.19 GB / 192 GB/s ≈ 6.2 ms → ≈ 160 tok/s upper bound`. KV reads add
-112 KiB × context length per sequence per step. At 2k context that is 224 MB per sequence, so
-**at long contexts, KV traffic rather than weights dominates decode**. Paged attention
-efficiency matters most here.
+**Qwen3-0.6B, decode.** ≈596 M params in memory once the embedding is tied. Using the
+measured 181 GB/s read bandwidth (E-1):
+- **fp32 weights (M1–M3, ADR-0007):** 2.38 GB per step → ≈ 13.2 ms → **≈ 76 tok/s upper bound**
+  at batch 1.
+- **fp16-stored weights (W16A32, from M3.5):** 1.19 GB per step → ≈ 6.6 ms → **≈ 150 tok/s**.
+- KV reads add 112 KiB × context length per sequence per step (fp16 KV). At 2k context that is
+  224 MB per sequence, so **at long contexts KV traffic, not weights, dominates decode**. That is
+  where paged attention efficiency matters.
 
-**Qwen3.5-0.8B fp16, decode.** The text weights are estimated at ~0.76 B params ≈ 1.52 GB, which is
+**Qwen3.5-0.8B, decode (fp16-stored weights).** The text weights are estimated at ~0.76 B params ≈ 1.52 GB, which is
 873 M total minus roughly 95 M of vision tower and 20 M of MTP layer. The exact count will be
 taken from the checkpoint in M1. Each step streams all weights once, and the tied 248k × 1024
 embedding is read once by `lm_head`. Each sequence also reads and writes its fp32 DeltaNet state:
@@ -339,7 +346,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
 
 ## 10. Milestones (ordered; each is end-to-end before the next starts)
 
-- [ ] **M0 — Foundations.** Repo, WSL2 toolchain (uv, Python 3.12, torch, triton), ruff/mypy/pytest
+- [x] **M0 — Foundations.** (done 2026-11-17; see EVIDENCE E-1–E-4 and ADR-0007) Repo, WSL2 toolchain (uv, Python 3.12, torch, triton), ruff/mypy/pytest
   wired up, hosted CI (CPU), model download script, **measured** HBM bandwidth and FP16/FP32 GEMM
   peak microbenchmarks recorded in EVIDENCE.md.
   *Exit:* `scripts/gate.sh` runs green with empty test suites; peaks recorded.
@@ -357,7 +364,8 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   iteration-level scheduler (FCFS), recompute preemption. PyTorch-reference paged attention first.
   *Exit:* I1–I10 tests green; fragmentation and max-concurrency vs naive reported.
 - [ ] **M3.5 — Qwen3.5-0.8B hybrid support** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)).
-  Text-only weight loading (skip vision/MTP), attention output gate, partial interleaved mRoPE
+  **W16A32 Triton GEMM** (fp16-stored weights, fp32 FMA; ADR-0007; a prerequisite, because fp32
+  Qwen3.5 weights do not fit), text-only weight loading (skip vision/MTP), attention output gate, partial interleaved mRoPE
   (verify it reduces to 1-D RoPE for text), Gated DeltaNet (recurrent PyTorch reference) + causal
   conv1d, `StateSlotPool`, two-pool admission control, invariant I4b.
   *Exit:* Qwen3.5 golden tests (logits + 50-prompt greedy) green. Both models serve through the
@@ -391,7 +399,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
 
 | Risk | Impact | Mitigation / spike |
 |---|---|---|
-| Triton on sm_75 without tensor cores: `tl.dot` codegen/perf on TU117 | kernel milestone slower than hoped | spike in M0: run a Triton matmul + softmax smoke test; if `tl.dot` is poor, use FMA-style decode kernels (decode is memory-bound anyway) |
+| ~~Triton on sm_75 without tensor cores~~ **Resolved in M0** | — | Triton works on sm_75 (vector add 178 GB/s, bit-exact). fp16 `tl.dot` is tile-fragile; fp16-load/fp32-FMA reaches 2.61 TFLOPS (E-4). cuBLAS fp16 is the real problem (E-2/E-3) → ADR-0007 |
 | vLLM support for sm_75 + 4 GB in WSL2 | no vLLM baseline on this GPU | try in M2 with `--gpu-memory-utilization`, fp16 and Qwen3-0.6B (Qwen3.5-0.8B re-checked in M3.5). If it fails, record the exact error in EVIDENCE.md, keep llama.cpp as the local baseline, and run vLLM on rented hardware |
 | HF `transformers` support for `qwen3_5` | golden reference unavailable | the config was written with 4.57.0.dev0; pin the first released version that includes `qwen3_5` and record it with the fixtures |
 | Gated DeltaNet reference speed (recurrent PyTorch is O(T) Python steps) | slow golden runs | acceptable for M1 (prompts ≤ 512 tokens); chunked Triton kernel in M4 |

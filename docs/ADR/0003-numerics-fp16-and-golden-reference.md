@@ -1,6 +1,10 @@
 # ADR-0003: fp16 compute; golden tests against an fp32 reference with an explicit tie rule
 
-- Status: Accepted (2026-11-17)
+- Status: Accepted (2026-11-17). **Compute-dtype part amended by
+  [ADR-0007](0007-compute-dtype-on-tu117.md)**: measurement showed cuBLAS fp16 is 6× slower than
+  fp32 on this GPU. Compute is fp32. fp16 is a storage format for weights (from M3.5) and KV
+  (from M3). The golden-test methodology below stands. Its "fp16 tier" now applies to the
+  fp16-stored-weight path.
 
 ## Context
 Qwen3.5 is trained and shipped in bf16. sm_75 has no native bf16 arithmetic.
