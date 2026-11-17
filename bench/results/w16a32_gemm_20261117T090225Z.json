@@ -1,0 +1,1207 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-17T09:02:25+00:00",
+    "git_sha": "ed9ffac81cc21217a581da5508bb70e96fee9ece",
+    "git_dirty": false,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "rows": [
+    {
+      "linear": "q_proj",
+      "M": 1,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 0.04911663836470698,
+      "w16a32_default_ms": 0.030688081366726305,
+      "default_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.028573923500216737,
+      "best_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.6005118657552153,
+      "cublas_GBps_weights": 170.78953852077302,
+      "w16a32_GBps_weights": 136.6753414746773
+    },
+    {
+      "linear": "q_proj",
+      "M": 2,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 0.05023779260652355,
+      "w16a32_default_ms": 0.04535606301945748,
+      "default_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.038348728318454164,
+      "best_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.1076312462343092,
+      "cublas_GBps_weights": 166.9780371462959,
+      "w16a32_GBps_weights": 92.47504568905525
+    },
+    {
+      "linear": "q_proj",
+      "M": 4,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 0.0566964644890327,
+      "w16a32_default_ms": 0.058559881021947036,
+      "default_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.05811299395602827,
+      "best_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.9681792978333414,
+      "cublas_GBps_weights": 147.95645681967846,
+      "w16a32_GBps_weights": 71.62418923679269
+    },
+    {
+      "linear": "q_proj",
+      "M": 8,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 0.090895391166757,
+      "w16a32_default_ms": 0.10009423784307532,
+      "default_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.10018439876789949,
+      "best_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.9080981395678341,
+      "cublas_GBps_weights": 92.28859562978535,
+      "w16a32_GBps_weights": 41.90355099736811
+    },
+    {
+      "linear": "q_proj",
+      "M": 16,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 0.09307936420590858,
+      "w16a32_default_ms": 0.11499145990842348,
+      "default_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "best_ms": 0.10363996365649553,
+      "best_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.8094458865035266,
+      "cublas_GBps_weights": 90.12317683480158,
+      "w16a32_GBps_weights": 36.47491738378003
+    },
+    {
+      "linear": "q_proj",
+      "M": 64,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 0.24012456456304113,
+      "w16a32_default_ms": 0.3280614537119076,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 0.32675143957138064,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.7319499497612736,
+      "cublas_GBps_weights": 34.93440171464713,
+      "w16a32_GBps_weights": 12.785116789988058
+    },
+    {
+      "linear": "q_proj",
+      "M": 520,
+      "N": 2048,
+      "K": 1024,
+      "cublas_fp32_ms": 1.3394726933659733,
+      "w16a32_default_ms": 1.4339518192836216,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 1.4164011455717542,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.9341127612189589,
+      "cublas_GBps_weights": 6.262619642450634,
+      "w16a32_GBps_weights": 2.924996463336826
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 1,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.0259658805219642,
+      "w16a32_default_ms": 0.01764904304071959,
+      "default_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.01596611755735734,
+      "best_cfg": {
+        "bm": 1,
+        "bn": 8,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.471234472149914,
+      "cublas_GBps_weights": 161.5313602191188,
+      "w16a32_GBps_weights": 118.82525274381643
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 2,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.02661042635953879,
+      "w16a32_default_ms": 0.02069137387685646,
+      "default_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.020710236383379522,
+      "best_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.2860637731408864,
+      "cublas_GBps_weights": 157.61881990652537,
+      "w16a32_GBps_weights": 101.35392712349993
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 4,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.029485639470071382,
+      "w16a32_default_ms": 0.03643845437736641,
+      "default_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.035389698349888844,
+      "best_cfg": {
+        "bm": 4,
+        "bn": 8,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.809190180371269,
+      "cublas_GBps_weights": 142.2490431064694,
+      "w16a32_GBps_weights": 57.5532644244822
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 8,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.04625017464879048,
+      "w16a32_default_ms": 0.052241896110151724,
+      "default_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.05192740725822189,
+      "best_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.8853081165215034,
+      "cublas_GBps_weights": 90.68731160152902,
+      "w16a32_GBps_weights": 40.143106513174175
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 16,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.04781713167484148,
+      "w16a32_default_ms": 0.0792759121165556,
+      "default_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "best_ms": 0.07856139618886541,
+      "best_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.6031735289849233,
+      "cublas_GBps_weights": 87.71550808445485,
+      "w16a32_GBps_weights": 26.453836279003102
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 64,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.11555679735410687,
+      "w16a32_default_ms": 0.15973494309645433,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 0.1598576888297368,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.7234284190675115,
+      "cublas_GBps_weights": 36.29647148446984,
+      "w16a32_GBps_weights": 13.128949491869514
+    },
+    {
+      "linear": "k_or_v_proj",
+      "M": 520,
+      "N": 1024,
+      "K": 1024,
+      "cublas_fp32_ms": 0.4985236864823561,
+      "w16a32_default_ms": 0.5457565224688986,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 0.5415828189334354,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.913454381135254,
+      "cublas_GBps_weights": 8.413449779278332,
+      "w16a32_GBps_weights": 3.842651280671614
+    },
+    {
+      "linear": "o_proj",
+      "M": 1,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.04918083481166674,
+      "w16a32_default_ms": 0.02926787938157173,
+      "default_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.028579972748063568,
+      "best_cfg": {
+        "bm": 1,
+        "bn": 8,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.6803689181059367,
+      "cublas_GBps_weights": 170.56660449387172,
+      "w16a32_GBps_weights": 143.30741032918522
+    },
+    {
+      "linear": "o_proj",
+      "M": 2,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.050354573622010075,
+      "w16a32_default_ms": 0.03819366986061627,
+      "default_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.03791116458266529,
+      "best_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.3184010283843821,
+      "cublas_GBps_weights": 166.59078603206214,
+      "w16a32_GBps_weights": 109.81673181201663
+    },
+    {
+      "linear": "o_proj",
+      "M": 4,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.05598257858741102,
+      "w16a32_default_ms": 0.06951612201414797,
+      "default_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.06851963059870958,
+      "best_cfg": {
+        "bm": 4,
+        "bn": 8,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.8053179171303227,
+      "cublas_GBps_weights": 149.8431871426225,
+      "w16a32_GBps_weights": 60.33570168293294
+    },
+    {
+      "linear": "o_proj",
+      "M": 8,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.0894065924750434,
+      "w16a32_default_ms": 0.10202422466092896,
+      "default_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.10154411666059264,
+      "best_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.8763270955714737,
+      "cublas_GBps_weights": 93.82538544170065,
+      "w16a32_GBps_weights": 41.11086375749978
+    },
+    {
+      "linear": "o_proj",
+      "M": 16,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.09981603242753541,
+      "w16a32_default_ms": 0.1548311575475442,
+      "default_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "best_ms": 0.15338442507869243,
+      "best_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.6446766529978617,
+      "cublas_GBps_weights": 84.04068761288397,
+      "w16a32_GBps_weights": 27.089534602956448
+    },
+    {
+      "linear": "o_proj",
+      "M": 64,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.2072931006550789,
+      "w16a32_default_ms": 0.2951548958966832,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 0.2942002109859301,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.7023197091998783,
+      "cublas_GBps_weights": 40.46737674090781,
+      "w16a32_GBps_weights": 14.210518132378143
+    },
+    {
+      "linear": "o_proj",
+      "M": 520,
+      "N": 1024,
+      "K": 2048,
+      "cublas_fp32_ms": 0.9841818442711463,
+      "w16a32_default_ms": 1.076183791782545,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 1.0729461268374796,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.9145109337142027,
+      "cublas_GBps_weights": 8.52343299038638,
+      "w16a32_GBps_weights": 3.897386331244344
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 1,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 0.07128259401063661,
+      "w16a32_default_ms": 0.04177126346297777,
+      "default_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.04158648914761014,
+      "best_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.7064983938973974,
+      "cublas_GBps_weights": 176.52152218425735,
+      "w16a32_GBps_weights": 150.61684704787947
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 2,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 0.07366636213787857,
+      "w16a32_default_ms": 0.05662712497987609,
+      "default_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.05689194872488383,
+      "best_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.300902388458849,
+      "cublas_GBps_weights": 170.80946628596965,
+      "w16a32_GBps_weights": 111.1032213313996
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 4,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 0.08480676498703177,
+      "w16a32_default_ms": 0.08660628351114565,
+      "default_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.08615860112206103,
+      "best_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.9792218479865575,
+      "cublas_GBps_weights": 148.37155976795148,
+      "w16a32_GBps_weights": 72.64433647231071
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 8,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 0.12051331116272523,
+      "w16a32_default_ms": 0.1505930760523656,
+      "default_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.15011237781353062,
+      "best_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.8002579821187744,
+      "cublas_GBps_weights": 104.4109723531677,
+      "w16a32_GBps_weights": 41.77785702320256
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 16,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 0.12214203889149401,
+      "w16a32_default_ms": 0.1900906298129044,
+      "default_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "best_ms": 0.18887900609403985,
+      "best_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.642546342298469,
+      "cublas_GBps_weights": 103.01868311841545,
+      "w16a32_GBps_weights": 33.09713901307145
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 64,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 0.3083071327209473,
+      "w16a32_default_ms": 0.4380814870198568,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 0.43598846606354213,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.7037666321356619,
+      "cublas_GBps_weights": 40.81291239988584,
+      "w16a32_GBps_weights": 14.361382953657726
+    },
+    {
+      "linear": "gate_or_up",
+      "M": 520,
+      "N": 3072,
+      "K": 1024,
+      "cublas_fp32_ms": 2.0524993260701496,
+      "w16a32_default_ms": 2.1953054511028784,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 2.170317021122685,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.934949314246459,
+      "cublas_GBps_weights": 6.1305316109857495,
+      "w16a32_GBps_weights": 2.8658681628286833
+    },
+    {
+      "linear": "down_proj",
+      "M": 1,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 0.07222519438730646,
+      "w16a32_default_ms": 0.04160112734012555,
+      "default_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.0410896081879665,
+      "best_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.736135508944323,
+      "cublas_GBps_weights": 174.2177657913156,
+      "w16a32_GBps_weights": 151.2328247396243
+    },
+    {
+      "linear": "down_proj",
+      "M": 2,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 0.07367766486273872,
+      "w16a32_default_ms": 0.05618382186770252,
+      "default_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.05588005785540347,
+      "best_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.31136797771126,
+      "cublas_GBps_weights": 170.78326278990963,
+      "w16a32_GBps_weights": 111.97985097586725
+    },
+    {
+      "linear": "down_proj",
+      "M": 4,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 0.08305501282098017,
+      "w16a32_default_ms": 0.10332089341836533,
+      "default_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.1018559320362899,
+      "best_cfg": {
+        "bm": 4,
+        "bn": 8,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.8038549616937121,
+      "cublas_GBps_weights": 151.5009338102406,
+      "w16a32_GBps_weights": 60.89238867229628
+    },
+    {
+      "linear": "down_proj",
+      "M": 8,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 0.13607067615527824,
+      "w16a32_default_ms": 0.15227366236897258,
+      "default_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 0.15226879063275164,
+      "best_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 0.8935929827810073,
+      "cublas_GBps_weights": 92.47335543214983,
+      "w16a32_GBps_weights": 41.31677075419152
+    },
+    {
+      "linear": "down_proj",
+      "M": 16,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 0.13944728878182425,
+      "w16a32_default_ms": 0.23522546152589183,
+      "default_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "best_ms": 0.23311423712997076,
+      "best_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.5928239565446658,
+      "cublas_GBps_weights": 90.23418174653013,
+      "w16a32_GBps_weights": 26.74649231927422
+    },
+    {
+      "linear": "down_proj",
+      "M": 64,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 0.4949713875265682,
+      "w16a32_default_ms": 0.6247693025613132,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 0.5233840219598067,
+      "best_cfg": {
+        "bm": 64,
+        "bn": 64,
+        "bk": 32,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.7922466508795749,
+      "cublas_GBps_weights": 25.421493680429347,
+      "w16a32_GBps_weights": 10.070046614338214
+    },
+    {
+      "linear": "down_proj",
+      "M": 520,
+      "N": 1024,
+      "K": 3072,
+      "cublas_fp32_ms": 1.41251784324646,
+      "w16a32_default_ms": 1.541076898574829,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 1.5309544754028321,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.9165784293780154,
+      "cublas_GBps_weights": 8.90814375206763,
+      "w16a32_GBps_weights": 4.082506204471866
+    },
+    {
+      "linear": "lm_head",
+      "M": 1,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 3.346203565597534,
+      "w16a32_default_ms": 1.779929601735082,
+      "default_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 1.7703056730073075,
+      "best_cfg": {
+        "bm": 1,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.8799639953937741,
+      "cublas_GBps_weights": 185.98087169537456,
+      "w16a32_GBps_weights": 174.81867130962664
+    },
+    {
+      "linear": "lm_head",
+      "M": 2,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 3.3622459411621093,
+      "w16a32_default_ms": 2.5445816584995815,
+      "default_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 2.552499062674386,
+      "best_cfg": {
+        "bm": 2,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.3213354462142377,
+      "cublas_GBps_weights": 185.09349610067522,
+      "w16a32_GBps_weights": 122.28529863076949
+    },
+    {
+      "linear": "lm_head",
+      "M": 4,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 4.123915195465088,
+      "w16a32_default_ms": 4.076902135213216,
+      "default_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 4.083934549184946,
+      "best_cfg": {
+        "bm": 4,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.0115315645783616,
+      "cublas_GBps_weights": 150.90752998130327,
+      "w16a32_GBps_weights": 76.32386495432189
+    },
+    {
+      "linear": "lm_head",
+      "M": 8,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 7.526307360331217,
+      "w16a32_default_ms": 7.215791002909342,
+      "default_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "best_ms": 7.268957683018275,
+      "best_cfg": {
+        "bm": 8,
+        "bn": 16,
+        "bk": 256,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "gemv"
+      },
+      "speedup_default_vs_cublas": 1.0430328923463383,
+      "cublas_GBps_weights": 82.68727627044619,
+      "w16a32_GBps_weights": 43.12277446430212
+    },
+    {
+      "linear": "lm_head",
+      "M": 16,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 5.960538313123915,
+      "w16a32_default_ms": 7.585020383199056,
+      "default_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "best_ms": 7.568550364176432,
+      "best_cfg": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 64,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "dot"
+      },
+      "speedup_default_vs_cublas": 0.785830230110733,
+      "cublas_GBps_weights": 104.40833080961058,
+      "w16a32_GBps_weights": 41.02361131279692
+    },
+    {
+      "linear": "lm_head",
+      "M": 64,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 12.512490558624268,
+      "w16a32_default_ms": 19.198003387451173,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 19.019460678100586,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.651759993271128,
+      "cublas_GBps_weights": 49.73668935726449,
+      "w16a32_GBps_weights": 16.208192160409443
+    },
+    {
+      "linear": "lm_head",
+      "M": 520,
+      "N": 151936,
+      "K": 1024,
+      "cublas_fp32_ms": 71.78296432495117,
+      "w16a32_default_ms": 111.44096984863282,
+      "default_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "best_ms": 111.63900299072266,
+      "best_cfg": {
+        "bm": 0,
+        "bn": 0,
+        "bk": 0,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "dequant"
+      },
+      "speedup_default_vs_cublas": 0.64413441862945,
+      "cublas_GBps_weights": 8.669603740280245,
+      "w16a32_GBps_weights": 2.7921950824965602
+    }
+  ],
+  "launch_overhead": {
+    "F.linear_fp32_us": 26.27740099978837,
+    "w16a32_linear_us": 58.35100100011914
+  },
+  "clocks": {
+    "n_samples": 1572,
+    "sm_mhz_min": 300.0,
+    "sm_mhz_median": 1890.0,
+    "sm_mhz_max": 1920.0,
+    "mem_mhz_median": 6000.0,
+    "frac_samples_idle_throttle": 0.48346055979643765
+  }
+}
