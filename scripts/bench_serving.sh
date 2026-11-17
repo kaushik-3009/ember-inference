@@ -72,8 +72,8 @@ for wl in ${WORKLOADS:-chat long}; do
       --rate "$rate" --label "${label}_${wl}_r${rate}" 2>&1 | grep -v "^raw:"
     if [[ -n "$sampler" ]]; then
       kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
-      awk -F'\t' 'NR>1 && $2!=""{if($2>mr)mr=$2; if($4>mk)mk=$4; p=$5}
-        END{printf "server: peak running %d, peak kv usage %.2f, preemptions %d\n", mr, mk, p}' "$tsv"
+      awk -F'\t' 'NR>1 && $2!=""{if($2>mr)mr=$2; if($4>mk)mk=$4; if(p0=="")p0=$5; p=$5}
+        END{printf "server: peak running %d, peak kv usage %.2f, preemptions in this run %d\n", mr, mk, p-p0}' "$tsv"
     fi
   done
 done

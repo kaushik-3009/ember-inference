@@ -1,0 +1,25 @@
+{
+  "requests": 32,
+  "block_size": 16,
+  "mean_final_tokens": 308.78125,
+  "paged_internal_fragmentation": 0.02746062992125986,
+  "slots_per_request": {
+    "m2_slab_padded": 477.0,
+    "m2_slab_unpadded": 308.78125,
+    "paged_at_completion": 317.5,
+    "paged_time_averaged": 241.591664980773
+  },
+  "budget_bytes": 262144000,
+  "max_sequences_in_budget": {
+    "m2_slab_padded/fp32": 2,
+    "m2_slab_padded/fp16": 4,
+    "m2_slab_unpadded/fp32": 3,
+    "m2_slab_unpadded/fp16": 7,
+    "paged_at_completion/fp32": 3,
+    "paged_at_completion/fp16": 7,
+    "paged_time_averaged/fp32": 4,
+    "paged_time_averaged/fp16": 9
+  },
+  "source": "bench/results/loadgen_ember-m3_chat_rinf_20261117T063104Z.json",
+  "git_sha": "db27182"
+}

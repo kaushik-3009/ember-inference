@@ -1,0 +1,25 @@
+{
+  "requests": 32,
+  "block_size": 16,
+  "mean_final_tokens": 583.46875,
+  "paged_internal_fragmentation": 0.014410895270270285,
+  "slots_per_request": {
+    "m2_slab_padded": 625.5,
+    "m2_slab_unpadded": 583.46875,
+    "paged_at_completion": 592.0,
+    "paged_time_averaged": 559.46875
+  },
+  "budget_bytes": 262144000,
+  "max_sequences_in_budget": {
+    "m2_slab_padded/fp32": 1,
+    "m2_slab_padded/fp16": 3,
+    "m2_slab_unpadded/fp32": 1,
+    "m2_slab_unpadded/fp16": 3,
+    "paged_at_completion/fp32": 1,
+    "paged_at_completion/fp16": 3,
+    "paged_time_averaged/fp32": 2,
+    "paged_time_averaged/fp16": 4
+  },
+  "source": "bench/results/loadgen_ember-m3_long_rinf_20261117T063924Z.json",
+  "git_sha": "db27182"
+}
