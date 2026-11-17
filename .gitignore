@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+models/
+*.safetensors
+*.gguf
+bench/results/raw/
+.nsys-rep
+*.ncu-rep
