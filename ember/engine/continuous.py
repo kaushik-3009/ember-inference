@@ -1,0 +1,177 @@
+"""M3 engine: continuous batching over a paged KV cache (ADR-0009).
+
+Every step the scheduler picks the tokens to run (one decode token per running sequence plus
+whole prompts of newly admitted ones), the model runs them as one ragged batch, and each
+sequence that produced logits samples one token. Sequences join and leave between steps, so a
+short request never waits for a long one to finish (no head-of-line blocking).
+
+Memory: the KV pool is a fixed number of blocks allocated once at startup, sized from free VRAM
+minus a worst-case activation estimate. Requests that do not fit wait (or a running request is
+preempted and later recomputed); nothing is ever allocated per request on the GPU.
+"""
+
+from __future__ import annotations
+
+import queue
+import time
+
+import torch
+
+from ember.engine.base import EngineBase, Seq, log
+from ember.engine.scheduler import SchedSeq, Scheduler, StepPlan, blocks_for
+from ember.kv.allocator import BlockAllocator
+from ember.kv.paged import PagedKVCache, build_step_inputs
+from ember.model.qwen3 import Qwen3Model
+from ember.sampling import sample
+from ember.tokenizer import Tokenizer
+
+
+class ContinuousBatchEngine(EngineBase):
+    def __init__(
+        self,
+        model: Qwen3Model,
+        tokenizer: Tokenizer,
+        max_model_len: int = 1024,
+        max_num_seqs: int = 32,
+        max_num_batched_tokens: int | None = None,
+        block_size: int = 16,
+        kv_dtype: torch.dtype | None = None,
+        num_blocks: int | None = None,
+        memory_budget_bytes: int | None = None,
+        max_group_row_tokens: int = 8192,
+    ) -> None:
+        super().__init__(model, tokenizer, max_model_len)
+        c = model.config
+        self.block_size = block_size
+        self.max_num_seqs = max_num_seqs
+        self.max_num_batched_tokens = max_num_batched_tokens or max(max_model_len, 2048)
+        self.max_group_row_tokens = max(max_group_row_tokens, max_model_len)
+        self.kv_dtype = kv_dtype or model.dtype
+        self.block_bytes = PagedKVCache.bytes_per_block(
+            c.num_layers, block_size, c.num_kv_heads, c.head_dim, self.kv_dtype
+        )
+        if num_blocks is None:
+            budget = memory_budget_bytes or self._default_budget()
+            num_blocks = (budget - self.activation_bytes()) // self.block_bytes
+        min_blocks = blocks_for(max_model_len, block_size) + 1
+        if num_blocks < min_blocks:
+            raise ValueError(
+                f"only {num_blocks} KV blocks fit; one {max_model_len}-token sequence needs "
+                f"{min_blocks}. Lower max_model_len/max_num_batched_tokens or use fp16 KV."
+            )
+        self.num_blocks = int(num_blocks)
+        self.kv = model.new_paged_kv_cache(self.num_blocks, block_size, self.kv_dtype)
+        self.allocator = BlockAllocator(self.num_blocks)
+        self.scheduler = Scheduler(
+            self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len
+        )
+        self.debug_checks = False  # tests turn this on: scheduler invariants after every step
+        log.info(
+            "paged KV: %d blocks x %d tokens (%s) = %.0f MiB, %d tokens",
+            self.num_blocks, block_size, self.kv_dtype, self.kv.num_bytes() / 2**20,
+            self.num_blocks * block_size,
+        )  # fmt: skip
+
+    # ---- memory -------------------------------------------------------------------------------
+
+    def _default_budget(self) -> int:
+        if self.model.device.type == "cuda":
+            free, _ = torch.cuda.mem_get_info(self.model.device)
+            return max(int(free) - 384 * 2**20, 0)
+        return 1 << 30
+
+    def activation_bytes(self) -> int:
+        """Worst-case transient memory of one step (fp32 compute), excluding the KV pool."""
+        c = self.model.config
+        it = self.model.dtype.itemsize
+        n = self.max_num_batched_tokens
+        dense = n * (3 * c.intermediate_size + 8 * c.hidden_size) * it
+        t = self.max_model_len  # one full-length prefill group: scores + probs + mask copy
+        prefill_attn = 3 * c.num_heads * t * t * 4
+        # gathered K/V (+ upcast + layout copies) for the largest group
+        per_row_token = 6 * c.num_kv_heads * c.head_dim * it
+        gather = self.max_group_row_tokens * per_row_token
+        logits = self.max_num_seqs * c.vocab_size * 4 * 4  # logits + sampling sort/softmax
+        return dense + prefill_attn + gather + logits
+
+    def fits_alone(self, prompt_len: int, max_tokens: int) -> bool:
+        return prompt_len + max_tokens <= self.max_model_len
+
+    # ---- engine thread ------------------------------------------------------------------------
+
+    def _drain_inbox(self, block: bool) -> None:
+        try:
+            item = self._inbox.get(timeout=0.05) if block else self._inbox.get_nowait()
+            while True:
+                req, sink = item
+                seq = self._new_seq(req, sink)
+                self.scheduler.add(SchedSeq(req.request_id, seq.tokens, payload=seq))
+                self.metrics.prompt_tokens_total += len(req.prompt_ids)
+                item = self._inbox.get_nowait()
+        except queue.Empty:
+            pass
+
+    def _reap_cancelled(self) -> None:
+        sch = self.scheduler
+        for ss in [s for s in sch.waiting if s.payload.req.cancelled.is_set()]:
+            sch.remove_waiting(ss)
+            seq: Seq = ss.payload
+            if seq.n_generated:
+                self._emit(seq, "", [], "cancelled")
+            else:
+                self._finish_early(seq.req, seq.sink, "cancelled")
+        for ss in [s for s in sch.running if s.payload.req.cancelled.is_set()]:
+            sch.finish(ss)
+            self._emit(ss.payload, "", [], "cancelled")
+
+    def _update_gauges(self) -> None:
+        sch = self.scheduler
+        self.metrics.num_waiting = len(sch.waiting)
+        self.metrics.num_running = len(sch.running)
+        self.metrics.kv_cache_usage = self.allocator.num_used / self.num_blocks
+        self.metrics.num_preemptions = sch.num_preemptions
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._drain_inbox(block=not self.scheduler.has_work)
+            self._reap_cancelled()
+            if not self.scheduler.has_work:
+                self._update_gauges()
+                continue
+            plan = self.scheduler.schedule()
+            self._update_gauges()
+            if not plan.chunks:
+                continue
+            try:
+                self.step(plan)
+            except Exception as exc:  # F7: fail loudly, never hang
+                log.exception("engine step failed")
+                self.metrics.healthy = False
+                self._fail_all(repr(exc))
+
+    def _fail_all(self, err: str) -> None:
+        sch = self.scheduler
+        for ss in list(sch.running):
+            sch.finish(ss)
+            self._emit(ss.payload, "", [], "error")
+        while sch.waiting:
+            seq: Seq = sch.waiting.popleft().payload
+            self._finish_early(seq.req, seq.sink, "error", err)
+
+    def step(self, plan: StepPlan) -> None:
+        t0 = time.monotonic()
+        inp = build_step_inputs(
+            plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens
+        )
+        logits = self.model.forward_paged(inp, self.kv)
+        self.scheduler.on_step_done(plan)
+        sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]
+        seqs: list[Seq] = [ss.payload for ss in sampled]
+        next_ids = sample(logits, [s.sampler for s in seqs], [s.tokens for s in seqs]).tolist()
+        for ss, s, tok in zip(sampled, seqs, next_ids, strict=True):
+            self._accept(s, tok)
+            if s.done:
+                self.scheduler.finish(ss)
+        self.metrics.step_time.observe(time.monotonic() - t0)
+        if self.debug_checks:
+            self.scheduler.check()

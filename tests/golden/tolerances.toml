@@ -8,3 +8,13 @@
 logits_max_abs = 1e-4
 # Greedy: exact token match for every prompt. fp32 has no tie exemption.
 greedy_exact = true
+
+[qwen3-0_6b]
+# ADR-0003 fp16 gate: a greedy divergence is exempt only where the fp32 reference's top-1/top-2
+# margin is below this (logits).
+tie_margin = 0.05
+
+[qwen3-0_6b.fp16_kv]
+# M3: fp32 weights/compute, K/V *stored* in fp16 (ADR-0009). Measured 2026-11-17 (EVIDENCE E-9):
+# 1 exemption in 50 (prompt 6, step 0, margin 0.0004). Budget 2 = measured + 1 for cuBLAS drift.
+max_tie_exemptions = 2

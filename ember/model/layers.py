@@ -104,3 +104,27 @@ def swiglu_mlp(
     x: torch.Tensor, gate: torch.Tensor, up: torch.Tensor, down: torch.Tensor
 ) -> torch.Tensor:
     return F.linear(F.silu(F.linear(x, gate)) * F.linear(x, up), down)
+
+
+def gqa_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    masked: torch.Tensor,
+    scaling: float,
+) -> torch.Tensor:
+    """Padded-batch GQA attention without materialising K/V per query head (M3 paged path).
+
+    The `group` query heads that share a KV head are stacked along the query axis, so each KV
+    head is read once: scores are [B, KV, group*T, S] instead of repeating K/V to H heads.
+    q: [B, T, H, D]; k, v: [B, S, KV, D]; masked: [B, T, S] (True = not visible) -> [B, T, H, D].
+    """
+    b, t, h, d = q.shape
+    s, kvh = k.shape[1], k.shape[2]
+    g = h // kvh
+    qh = q.view(b, t, kvh, g, d).permute(0, 2, 3, 1, 4).reshape(b, kvh, g * t, d)
+    scores = torch.matmul(qh, k.permute(0, 2, 3, 1)) * scaling  # [B, KV, g*T, S]
+    scores = scores.view(b, kvh, g, t, s).masked_fill(masked[:, None, None], float("-inf"))
+    probs = torch.softmax(scores, dim=-1, dtype=torch.float32).to(q.dtype)
+    out = torch.matmul(probs.view(b, kvh, g * t, s), v.permute(0, 2, 1, 3))  # [B, KV, g*T, D]
+    return out.view(b, kvh, g, t, d).permute(0, 3, 1, 2, 4).reshape(b, t, h, d)

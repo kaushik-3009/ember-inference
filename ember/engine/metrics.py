@@ -52,6 +52,7 @@ class EngineMetrics:
         self.num_running = 0
         self.kv_cache_usage = 0.0  # fraction of the KV budget reserved by the running batch
         self.prefix_cache_hit_rate = 0.0  # placeholder until M5 (always 0 here)
+        self.num_preemptions = 0  # cumulative (M3 recompute preemptions)
         self.healthy = True
 
     def finished(self, reason: str) -> None:
@@ -64,10 +65,11 @@ class EngineMetrics:
             for name, kind, help_, value in (
                 ("ember_num_requests_waiting", "gauge", "Requests admitted but not running (queue depth)", self.num_waiting),
                 ("ember_num_requests_running", "gauge", "Requests in the running batch", self.num_running),
-                ("ember_kv_cache_usage_ratio", "gauge", "Fraction of the KV budget reserved", self.kv_cache_usage),
+                ("ember_kv_cache_usage_ratio", "gauge", "Fraction of the KV cache in use (blocks used / total)", self.kv_cache_usage),
                 ("ember_prefix_cache_hit_rate", "gauge", "Token-weighted prefix cache hit rate (M5; 0 until then)", self.prefix_cache_hit_rate),
                 ("ember_prompt_tokens_total", "counter", "Prompt tokens processed", self.prompt_tokens_total),
                 ("ember_generation_tokens_total", "counter", "Tokens generated", self.generation_tokens_total),
+                ("ember_num_preemptions_total", "counter", "Sequences preempted (KV pool full)", self.num_preemptions),
                 ("ember_healthy", "gauge", "1 if the engine loop is healthy", int(self.healthy)),
             ):  # fmt: skip
                 lines += [f"# HELP {name} {help_}", f"# TYPE {name} {kind}", f"{name} {value}"]

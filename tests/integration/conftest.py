@@ -22,7 +22,9 @@ transformers = pytest.importorskip("transformers")
 import uvicorn  # noqa: E402
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers  # noqa: E402
 
-from ember.engine.engine import LLMEngine  # noqa: E402
+from ember.engine.base import EngineBase  # noqa: E402
+from ember.engine.continuous import ContinuousBatchEngine  # noqa: E402
+from ember.engine.static import StaticBatchEngine  # noqa: E402
 from ember.model.qwen3 import Qwen3Model  # noqa: E402
 from ember.server.app import create_app  # noqa: E402
 from ember.tokenizer import Tokenizer as EmberTokenizer  # noqa: E402
@@ -63,7 +65,7 @@ class _ThreadServer(uvicorn.Server):
 @dataclass
 class ServerHandle:
     url: str
-    engine: LLMEngine
+    engine: EngineBase
 
 
 def _free_port() -> int:
@@ -73,12 +75,24 @@ def _free_port() -> int:
 
 
 @contextlib.contextmanager
-def run_server(model_dir: Path, **kwargs: int) -> Iterator[ServerHandle]:
+def run_server(
+    model_dir: Path, engine_kind: str = "continuous", **kwargs: int
+) -> Iterator[ServerHandle]:
     model = Qwen3Model.from_pretrained(model_dir, "cpu", torch.float32)
-    engine = LLMEngine(
-        model, EmberTokenizer(model_dir), max_batch_size=kwargs.get("max_batch_size", 4),
-        max_model_len=kwargs.get("max_model_len", 256), memory_budget_bytes=1 << 28,
-    )  # fmt: skip
+    tok = EmberTokenizer(model_dir)
+    max_len = kwargs.get("max_model_len", 256)
+    engine: EngineBase
+    if engine_kind == "static":
+        engine = StaticBatchEngine(
+            model, tok, max_batch_size=kwargs.get("max_batch_size", 4), max_model_len=max_len,
+            memory_budget_bytes=1 << 28,
+        )  # fmt: skip
+    else:
+        engine = ContinuousBatchEngine(
+            model, tok, max_model_len=max_len, max_num_seqs=kwargs.get("max_batch_size", 4),
+            num_blocks=kwargs.get("num_blocks", 160), block_size=4,
+        )  # fmt: skip
+        engine.debug_checks = True
     engine.start()
     app = create_app(engine, "tiny", max_concurrency=kwargs.get("max_concurrency", 16))
     port = _free_port()
@@ -98,7 +112,12 @@ def run_server(model_dir: Path, **kwargs: int) -> Iterator[ServerHandle]:
         engine.shutdown()
 
 
+@pytest.fixture(scope="module", params=["continuous", "static"])
+def engine_kind(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
 @pytest.fixture(scope="module")
-def server(tiny_model_dir: Path) -> Iterator[ServerHandle]:
+def server(tiny_model_dir: Path, engine_kind: str) -> Iterator[ServerHandle]:
     with run_server(tiny_model_dir) as h:
         yield h

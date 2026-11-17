@@ -56,63 +56,117 @@ class SeqChunk:
 
 
 @dataclass
+class AttnGroup:
+    """Rows that share one padded attention call. Decode rows (1 query each) are grouped together;
+    each multi-token prefill gets its own group so it never pads the decode rows to its length."""
+
+    token_index: torch.Tensor  # [n] flat token indices (into the step's N tokens) of this group
+    row: torch.Tensor  # [n] row of each token within the group's padded grid
+    col: torch.Tensor  # [n] column of each token within its row
+    gather_slots: torch.Tensor  # [B, S] slots holding each row's context (pad = slot 0, masked)
+    masked: torch.Tensor  # [B, T, S] True where a query must not see a key
+    num_rows: int
+    max_q: int
+
+
+@dataclass
 class StepInputs:
-    input_ids: torch.Tensor  # [N] all new tokens of the step, sequence after sequence
+    input_ids: torch.Tensor  # [N] all new tokens of the step, chunk after chunk
     positions: torch.Tensor  # [N] absolute positions (I5)
     slot_mapping: torch.Tensor  # [N] where each token's K/V is written
-    row_of_token: torch.Tensor  # [N] which padded row (= sequence) a token belongs to
-    col_of_token: torch.Tensor  # [N] its column within that row
-    q_positions: torch.Tensor  # [B, T] positions of the padded query grid (pad = 0)
-    gather_slots: torch.Tensor  # [B, S] slots holding each row's context (pad = 0)
-    kv_lens: torch.Tensor  # [B] context length after this step's tokens
-    logits_index: torch.Tensor  # [M] flat token indices whose logits are needed
+    logits_index: torch.Tensor  # [M] flat token indices whose logits are needed (chunk order)
+    groups: list[AttnGroup]
     num_tokens: int
-    num_rows: int
+
+
+def _group(
+    chunks: Sequence[tuple[int, SeqChunk]],
+    offsets: list[int],
+    block_size: int,
+) -> AttnGroup:
+    t_max = max(len(c.token_ids) for _, c in chunks)
+    s_max = max(c.start + len(c.token_ids) for _, c in chunks)
+    b = len(chunks)
+    gather = torch.zeros(b, s_max, dtype=torch.long)
+    q_pos = torch.zeros(b, t_max, dtype=torch.long)
+    kv_len = torch.zeros(b, dtype=torch.long)
+    tok_idx, rows, cols = [], [], []
+    for r, (ci, c) in enumerate(chunks):
+        n, end = len(c.token_ids), c.start + len(c.token_ids)
+        p = torch.arange(end)
+        table = torch.tensor(list(c.block_table), dtype=torch.long)
+        gather[r, :end] = table[p // block_size] * block_size + p % block_size
+        q_pos[r, :n] = torch.arange(c.start, end)
+        kv_len[r] = end
+        tok_idx.append(torch.arange(offsets[ci], offsets[ci] + n))
+        rows.append(torch.full((n,), r))
+        cols.append(torch.arange(n))
+    k_pos = torch.arange(s_max)
+    # Query (r, t) sees key j iff j <= its position and j is a real token of row r. Padded
+    # queries have position 0, so they always see key 0 (no all-masked row, no NaN).
+    masked = (k_pos[None, None, :] > q_pos[:, :, None]) | (
+        k_pos[None, None, :] >= kv_len[:, None, None]
+    )
+    return AttnGroup(torch.cat(tok_idx), torch.cat(rows), torch.cat(cols), gather, masked, b, t_max)
 
 
 def build_step_inputs(
-    chunks: Sequence[SeqChunk], block_size: int, device: torch.device | str
+    chunks: Sequence[SeqChunk],
+    block_size: int,
+    device: torch.device | str,
+    max_group_row_tokens: int = 1 << 30,
 ) -> StepInputs:
+    """`max_group_row_tokens` caps rows * padded context per decode group, which bounds the
+    transient memory of the reference gather path (rows are sorted by context length first so
+    each group pads little)."""
     if not chunks:
         raise ValueError("empty step")
     ids: list[int] = []
-    pos: list[int] = []
-    slots: list[int] = []
-    rows: list[int] = []
-    cols: list[int] = []
+    pos: list[torch.Tensor] = []
+    slots: list[torch.Tensor] = []
+    offsets: list[int] = []
     logits_index: list[int] = []
-    t_max = max(len(c.token_ids) for c in chunks)
-    s_max = max(c.start + len(c.token_ids) for c in chunks)
-    q_pos = [[0] * t_max for _ in chunks]
-    gather = [[0] * s_max for _ in chunks]
-    kv_lens: list[int] = []
-    for r, c in enumerate(chunks):
-        n = len(c.token_ids)
-        end = c.start + n
-        needed_blocks = -(-end // block_size)
-        if len(c.block_table) < needed_blocks:
-            raise ValueError(
-                f"block table covers {len(c.block_table)} blocks, need {needed_blocks}"
-            )
-        for j in range(n):
-            p = c.start + j
-            ids.append(int(c.token_ids[j]))
-            pos.append(p)
-            slots.append(c.block_table[p // block_size] * block_size + p % block_size)
-            rows.append(r)
-            cols.append(j)
-            q_pos[r][j] = p
-        for p in range(end):
-            gather[r][p] = c.block_table[p // block_size] * block_size + p % block_size
-        kv_lens.append(end)
+    for c in chunks:
+        end = c.start + len(c.token_ids)
+        needed = -(-end // block_size)
+        if len(c.block_table) < needed:
+            raise ValueError(f"block table covers {len(c.block_table)} blocks, need {needed}")
+        offsets.append(len(ids))
+        ids.extend(int(x) for x in c.token_ids)
+        p = torch.arange(c.start, end)
+        table = torch.tensor(list(c.block_table[:needed]), dtype=torch.long)
+        pos.append(p)
+        slots.append(table[p // block_size] * block_size + p % block_size)
         if c.need_logits:
             logits_index.append(len(ids) - 1)
 
-    def t(x: list[int] | list[list[int]]) -> torch.Tensor:
-        return torch.tensor(x, dtype=torch.long, device=device)
+    decode = sorted(
+        ((i, c) for i, c in enumerate(chunks) if len(c.token_ids) == 1), key=lambda x: x[1].start
+    )
+    groups: list[AttnGroup] = []
+    cur: list[tuple[int, SeqChunk]] = []
+    for item in decode:  # ascending context length: the last row of a group is its longest
+        if cur and (len(cur) + 1) * (item[1].start + 1) > max_group_row_tokens:
+            groups.append(_group(cur, offsets, block_size))
+            cur = []
+        cur.append(item)
+    if cur:
+        groups.append(_group(cur, offsets, block_size))
+    groups += [
+        _group([(i, c)], offsets, block_size) for i, c in enumerate(chunks) if len(c.token_ids) > 1
+    ]
 
+    def dev(x: torch.Tensor) -> torch.Tensor:
+        return x.to(device, non_blocking=True)
+
+    for g in groups:
+        g.token_index, g.row, g.col = dev(g.token_index), dev(g.row), dev(g.col)
+        g.gather_slots, g.masked = dev(g.gather_slots), dev(g.masked)
     return StepInputs(
-        input_ids=t(ids), positions=t(pos), slot_mapping=t(slots), row_of_token=t(rows),
-        col_of_token=t(cols), q_positions=t(q_pos), gather_slots=t(gather), kv_lens=t(kv_lens),
-        logits_index=t(logits_index), num_tokens=len(ids), num_rows=len(chunks),
-    )  # fmt: skip
+        input_ids=torch.tensor(ids, dtype=torch.long, device=device),
+        positions=dev(torch.cat(pos)),
+        slot_mapping=dev(torch.cat(slots)),
+        logits_index=torch.tensor(logits_index, dtype=torch.long, device=device),
+        groups=groups,
+        num_tokens=len(ids),
+    )

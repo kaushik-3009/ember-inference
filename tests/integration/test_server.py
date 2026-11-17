@@ -120,18 +120,19 @@ def test_client_disconnect_cancels_request(server: ServerHandle) -> None:
     assert _metric(server.url, "ember_http_in_flight") == 0
 
 
-def test_over_capacity_gets_429(tiny_model_dir: Path) -> None:
-    with run_server(tiny_model_dir, max_concurrency=1) as h:
+def test_over_capacity_gets_429(tiny_model_dir: Path, engine_kind: str) -> None:
+    with run_server(tiny_model_dir, engine_kind, max_concurrency=1) as h:
         # Slow every step down so the first request is genuinely still generating (the tiny CPU
         # model would otherwise finish 200 tokens before the second request arrives).
         model = h.engine.model
-        fast = model.forward_batch
+        method = "forward_batch" if engine_kind == "static" else "forward_paged"
+        fast = getattr(model, method)
 
         def slow(*args: Any, **kwargs: Any) -> Any:
             time.sleep(0.02)
             return fast(*args, **kwargs)
 
-        model.forward_batch = slow  # type: ignore[method-assign]
+        setattr(model, method, slow)
         body = {"messages": MSG, "stream": True, "max_tokens": 200, "ignore_eos": True}
         with httpx.stream("POST", f"{h.url}/v1/chat/completions", json=body, timeout=60) as first:
             # Keep a reference to the iterator: a discarded `iter_lines()` generator is closed
@@ -143,7 +144,7 @@ def test_over_capacity_gets_429(tiny_model_dir: Path) -> None:
             assert second.status_code == 429
             assert second.headers["retry-after"] == "1"
         # After the first stream closes, it is cancelled and capacity frees up again.
-        model.forward_batch = fast  # type: ignore[method-assign]
+        setattr(model, method, fast)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and _post(h.url, max_tokens=4).status_code == 429:
             time.sleep(0.05)

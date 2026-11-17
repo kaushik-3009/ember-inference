@@ -20,7 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from ember.engine.engine import LLMEngine
+from ember.engine.base import EngineBase
 from ember.engine.types import Request as EngineRequest
 from ember.engine.types import RequestOutput
 from ember.sampling import SamplingParams
@@ -61,7 +61,7 @@ def _error(
 
 
 def create_app(
-    engine: LLMEngine, model_name: str, max_concurrency: int = 64, default_max_tokens: int = 256
+    engine: EngineBase, model_name: str, max_concurrency: int = 64, default_max_tokens: int = 256
 ) -> FastAPI:
     app = FastAPI(title="Ember")
     state: dict[str, int] = {"in_flight": 0}

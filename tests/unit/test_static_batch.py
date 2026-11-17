@@ -53,7 +53,7 @@ def test_static_batch_greedy_matches_single(ours: Qwen3Model) -> None:
 def test_engine_mixed_max_tokens_stays_within_slab(ours: Qwen3Model) -> None:
     """Regression: the longest prompt with the smallest max_tokens finishes first; it must stop
     advancing, or its KV length outgrows the slab (sized max(prompt + max_tokens))."""
-    from ember.engine.engine import LLMEngine
+    from ember.engine.static import StaticBatchEngine
     from ember.engine.types import Request, RequestOutput
     from ember.sampling import SamplingParams
 
@@ -61,7 +61,7 @@ def test_engine_mixed_max_tokens_stays_within_slab(ours: Qwen3Model) -> None:
         def decode(self, ids: list[int], skip_special_tokens: bool = False) -> str:
             return "".join(chr(65 + i % 26) for i in ids)
 
-    engine = LLMEngine(ours, _Tok(), max_batch_size=4, memory_budget_bytes=1 << 28)  # type: ignore[arg-type]
+    engine = StaticBatchEngine(ours, _Tok(), max_batch_size=4, memory_budget_bytes=1 << 28)  # type: ignore[arg-type]
     outs: dict[str, list[RequestOutput]] = {}
     batch = []
     for rid, plen, mt in (("long-short", 30, 2), ("short-long", 3, 25), ("mid", 10, 9)):

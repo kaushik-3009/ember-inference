@@ -17,6 +17,7 @@ from ember.model.layers import (
     apply_rope,
     batched_causal_attention,
     causal_attention,
+    gqa_attention,
     rms_norm,
     swiglu_mlp,
 )
@@ -190,20 +191,15 @@ class Qwen3Model:
     def forward_paged(self, inp: StepInputs, kv: PagedKVCache) -> torch.Tensor:
         """One step over a ragged batch: prefill chunks and decode tokens mixed freely.
 
-        Linear layers run on the flat [N, hidden] token batch (no padding). Attention scatters
-        queries into a padded [B, T] grid and gathers each row's context from the paged pool
-        through the block tables (the M3 reference path; M4 replaces the gather with a kernel).
+        Linear layers run on the flat [N, hidden] token batch (no padding). Attention runs per
+        group (all decode rows together, each prefill alone): queries are scattered into a
+        padded grid and each row's context is gathered from the paged pool through its block
+        table (the M3 reference path; M4 replaces the gather with a kernel).
         Returns fp32 logits for `inp.logits_index`: [M, vocab].
         """
         c = self.config
-        n, b = inp.num_tokens, inp.num_rows
-        t = inp.q_positions.shape[1]
-        s = inp.gather_slots.shape[1]
+        n = inp.num_tokens
         cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
-        k_pos = torch.arange(s, device=self.device)
-        masked = (k_pos[None, None, :] > inp.q_positions[:, :, None]) | (
-            k_pos[None, None, :] >= inp.kv_lens[:, None, None]
-        )
 
         h = F.embedding(inp.input_ids, self.w.embed)
         for i, lw in enumerate(self.w.layers):
@@ -217,12 +213,15 @@ class Qwen3Model:
             kv.k[i].index_copy_(0, inp.slot_mapping, k.to(kv.dtype))
             kv.v[i].index_copy_(0, inp.slot_mapping, v.to(kv.dtype))
 
-            qpad = q.new_zeros(b, t, c.num_heads, c.head_dim)
-            qpad[inp.row_of_token, inp.col_of_token] = q
-            k_ctx = kv.k[i][inp.gather_slots].to(self.dtype)  # [B, S, KV, D]
-            v_ctx = kv.v[i][inp.gather_slots].to(self.dtype)
-            out = batched_causal_attention(qpad, k_ctx, v_ctx, masked, self.scaling)
-            out = out[inp.row_of_token, inp.col_of_token].reshape(n, c.num_heads * c.head_dim)
+            out = torch.empty_like(q)
+            for g in inp.groups:
+                qpad = q.new_zeros(g.num_rows, g.max_q, c.num_heads, c.head_dim)
+                qpad[g.row, g.col] = q[g.token_index]
+                k_ctx = kv.k[i][g.gather_slots].to(self.dtype)  # [B, S, KV, D]
+                v_ctx = kv.v[i][g.gather_slots].to(self.dtype)
+                o = gqa_attention(qpad, k_ctx, v_ctx, g.masked, self.scaling)
+                out[g.token_index] = o[g.row, g.col]
+            out = out.reshape(n, c.num_heads * c.head_dim)
             h = residual + F.linear(out, lw.o_proj)
             residual = h
             x = rms_norm(h, lw.post_attn_norm, c.rms_norm_eps)

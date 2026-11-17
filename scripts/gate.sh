@@ -36,6 +36,7 @@ check "ruff lint"     "${RUN[@]}" ruff check .
 check "ruff format"   "${RUN[@]}" ruff format --check .
 check "mypy"          "${RUN[@]}" mypy
 check "unit (cpu)"    "${RUN[@]}" pytest tests/unit -q
+check "integration"   "${RUN[@]}" pytest tests/integration -q
 if [[ $cpu_only -eq 0 ]]; then
   check "kernels (gpu)" "${RUN[@]}" pytest tests/kernels -q -m gpu
   check "golden (gpu)"  "${RUN[@]}" pytest tests/golden -q
