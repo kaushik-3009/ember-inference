@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from ember.engine.metrics import EngineMetrics
 from ember.engine.stop import StopStringMatcher
 from ember.engine.types import OutputSink, Request, RequestOutput
-from ember.model.qwen3 import Qwen3Model
+from ember.model.protocols import ServingModel
 from ember.sampling import SamplerState
 from ember.tokenizer import IncrementalDetokenizer, Tokenizer
 
@@ -38,7 +38,7 @@ class Seq:
 
 
 class EngineBase:
-    def __init__(self, model: Qwen3Model, tokenizer: Tokenizer, max_model_len: int) -> None:
+    def __init__(self, model: ServingModel, tokenizer: Tokenizer, max_model_len: int) -> None:
         self.model = model
         self.tok = tokenizer
         self.max_model_len = max_model_len

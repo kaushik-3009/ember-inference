@@ -5,7 +5,8 @@
 #   engine: ember | vllm | llamacpp
 #   rates default to: inf 0.5 1 2 (req/s; inf = offline, all requests at t=0)
 # Env: EMBER_MODELS (default ~/models), NUM_REQUESTS (default 32), WORKLOADS (default "chat long"),
-#      PORT (default 8011), plus engine-specific: EMBER_ARGS (e.g. "--engine static",
+#      PORT (default 8011), EMBER_MODEL (Ember only; default qwen3-0.6b, or qwen3.5-0.8b),
+#      plus engine-specific: EMBER_ARGS (e.g. "--engine static",
 #      "--kv-dtype float32"), VLLM_DTYPE (default float16), VLLM_VENV.
 # For Ember, /metrics is sampled every 0.5 s during each run into bench/results/metrics_*.tsv
 # (time, running, waiting, kv usage, preemptions).
@@ -16,12 +17,15 @@ rates=("$@"); [[ ${#rates[@]} -eq 0 ]] && rates=(inf 0.5 1 2)
 MODELS="${EMBER_MODELS:-$HOME/models}"
 PORT="${PORT:-8011}"
 N="${NUM_REQUESTS:-32}"
+EMBER_MODEL="${EMBER_MODEL:-qwen3-0.6b}"
+served="qwen3-0.6b"
+[[ "$engine" == ember ]] && served="$EMBER_MODEL"
 PY="$HOME/.venvs/ember/bin/python"
 log="/tmp/bench_server_${label}.log"
 
 case "$engine" in
   ember)
-    "$PY" -m ember.server --model-dir "$MODELS/qwen3-0.6b" --served-model-name qwen3-0.6b \
+    "$PY" -m ember.server --model-dir "$MODELS/$EMBER_MODEL" --served-model-name "$EMBER_MODEL" \
       --port "$PORT" --max-batch-size 8 --max-model-len 1024 ${EMBER_ARGS:-} >"$log" 2>&1 &
     ;;
   vllm)
@@ -51,14 +55,17 @@ for _ in $(seq 1 600); do
   sleep 0.5
 done
 curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "server not healthy"; tail -n 30 "$log"; exit 1; }
+# Ember: keep the startup memory plan (KV blocks, state slots, activation reserve) with the run.
+[[ "$engine" == ember ]] && grep -E "paged KV|state slots|profiled" "$log" | tee "bench/results/server_${label}.log"
 
 sample_metrics() {  # Ember only: running / waiting / kv usage / preemptions every 0.5 s
-  printf 't\trunning\twaiting\tkv_usage\tpreemptions\n'
+  printf 't\trunning\twaiting\tkv_usage\tpreemptions\tslot_usage\n'
   while true; do
     curl -sf "http://127.0.0.1:$PORT/metrics" | awk -v t="$(date +%s.%N)" '
       /^ember_num_requests_running /{r=$2} /^ember_num_requests_waiting /{w=$2}
       /^ember_kv_cache_usage_ratio /{k=$2} /^ember_num_preemptions_total /{p=$2}
-      END{printf "%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p}'
+      /^ember_state_slot_usage_ratio /{s=$2}
+      END{printf "%s\t%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p, s}'
     sleep 0.5
   done
 }
@@ -68,7 +75,7 @@ for wl in ${WORKLOADS:-chat long}; do
     sampler=""
     tsv="bench/results/metrics_${label}_${wl}_r${rate}.tsv"
     if [[ "$engine" == ember ]]; then sample_metrics >"$tsv" & sampler=$!; fi
-    "$PY" -m bench.loadgen --url "http://127.0.0.1:$PORT" --workload "$wl" --num-requests "$N" \
+    "$PY" -m bench.loadgen --url "http://127.0.0.1:$PORT" --model "$served" --workload "$wl" --num-requests "$N" \
       --rate "$rate" --label "${label}_${wl}_r${rate}" 2>&1 | grep -v "^raw:"
     if [[ -n "$sampler" ]]; then
       kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null

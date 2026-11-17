@@ -15,15 +15,16 @@ from __future__ import annotations
 import os
 import queue
 import time
-from typing import TextIO
+from typing import Any, TextIO
 
 import torch
 
 from ember.engine.base import EngineBase, Seq, log
 from ember.engine.scheduler import SchedSeq, Scheduler, StepPlan, blocks_for
 from ember.kv.allocator import BlockAllocator
-from ember.kv.paged import PagedKVCache, SeqChunk, build_step_inputs
-from ember.model.qwen3 import Qwen3Model
+from ember.kv.paged import SeqChunk, build_step_inputs
+from ember.kv.state import SlotAllocator
+from ember.model.protocols import PagedModel
 from ember.sampling import SamplerState, SamplingParams, sample
 from ember.tokenizer import Tokenizer
 
@@ -39,7 +40,7 @@ TRACE_COLUMNS = (
 class ContinuousBatchEngine(EngineBase):
     def __init__(
         self,
-        model: Qwen3Model,
+        model: PagedModel,
         tokenizer: Tokenizer,
         max_model_len: int = 1024,
         max_num_seqs: int = 32,
@@ -49,23 +50,33 @@ class ContinuousBatchEngine(EngineBase):
         num_blocks: int | None = None,
         memory_budget_bytes: int | None = None,
         max_group_row_tokens: int = 8192,
+        num_state_slots: int | None = None,
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
-        c = model.config
+        self.model: PagedModel = model
         self.block_size = block_size
         self.max_num_seqs = max_num_seqs
         self.max_num_batched_tokens = max_num_batched_tokens or max_model_len
         self.max_group_row_tokens = max(max_group_row_tokens, max_model_len)
         self.kv_dtype = kv_dtype or model.dtype
-        self.block_bytes = PagedKVCache.bytes_per_block(
-            c.num_layers, block_size, c.num_kv_heads, c.head_dim, self.kv_dtype
-        )
+        self.block_bytes = model.paged_kv_block_bytes(block_size, self.kv_dtype)
+        self.slot_bytes = model.state_slot_bytes  # 0 for dense models
         self.activation_reserved = 0
+        min_blocks = blocks_for(max_model_len, block_size) + 1
         if num_blocks is None:
+            # Hybrid models: the state slots come out of the budget first (ADR-0010), as many
+            # as max_num_seqs if one max-length sequence of KV still fits; KV gets the rest.
             budget = memory_budget_bytes or self._default_budget()
             self.activation_reserved = self.profile_activation_bytes()
-            num_blocks = (budget - self.activation_reserved) // self.block_bytes
-        min_blocks = blocks_for(max_model_len, block_size) + 1
+            avail = budget - self.activation_reserved
+            if self.slot_bytes:
+                if num_state_slots is None:
+                    fit = (avail - min_blocks * self.block_bytes) // self.slot_bytes
+                    num_state_slots = int(max(0, min(max_num_seqs, fit)))
+                avail -= num_state_slots * self.slot_bytes
+            num_blocks = avail // self.block_bytes
+        elif self.slot_bytes and num_state_slots is None:
+            num_state_slots = max_num_seqs
         if num_blocks < min_blocks:
             raise ValueError(
                 f"only {num_blocks} KV blocks fit; one {max_model_len}-token sequence needs "
@@ -74,9 +85,19 @@ class ContinuousBatchEngine(EngineBase):
         self.num_blocks = int(num_blocks)
         self.kv = model.new_paged_kv_cache(self.num_blocks, block_size, self.kv_dtype)
         self.allocator = BlockAllocator(self.num_blocks)
+        self.slots: SlotAllocator | None = None
+        self.num_state_slots = 0
+        if self.slot_bytes:
+            assert num_state_slots is not None
+            if num_state_slots < 1:
+                raise ValueError("no DeltaNet state slot fits in the memory budget")
+            self.num_state_slots = num_state_slots
+            self.slots = SlotAllocator(num_state_slots)
+        self.states = model.new_state_pool(self.num_state_slots) if self.slot_bytes else None
         self.scheduler = Scheduler(
-            self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len
-        )
+            self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len,
+            slots=self.slots,
+        )  # fmt: skip
         self.debug_checks = False  # tests turn this on: scheduler invariants after every step
         # Optional per-step trace for profiling (EMBER_STEP_TRACE=path.tsv): host-side phase
         # times without extra syncs, so tracing does not change the timing it measures.
@@ -92,6 +113,12 @@ class ContinuousBatchEngine(EngineBase):
             self.num_blocks, block_size, self.kv_dtype, self.kv.num_bytes() / 2**20,
             self.num_blocks * block_size, self.activation_reserved / 2**20,
         )  # fmt: skip
+        if self.states is not None:
+            log.info(
+                "state slots: %d x %.1f MiB = %.0f MiB (running-seq cap %d)",
+                self.num_state_slots, self.slot_bytes / 2**20, self.states.num_bytes() / 2**20,
+                self.scheduler.max_num_seqs,
+            )  # fmt: skip
 
     # ---- memory -------------------------------------------------------------------------------
 
@@ -114,23 +141,29 @@ class ContinuousBatchEngine(EngineBase):
         scratch = self.model.new_paged_kv_cache(nb, bs, self.kv_dtype)
         table = list(range(nb))  # every row may share it: profiling reads/writes garbage
         plen = min(self.max_model_len, self.max_num_batched_tokens)
+        hybrid = self.slot_bytes > 0  # each decode row needs its own (scratch) state slot
+        scratch_states = self.model.new_state_pool(self.max_num_seqs) if hybrid else None
+        slot = (lambda r: r) if hybrid else (lambda r: -1)
         steps = [
-            [SeqChunk([0] * plen, 0, table)],
-            [SeqChunk([0], self.max_model_len - 1, table)] * self.max_num_seqs,
+            [SeqChunk([0] * plen, 0, table, state_slot=slot(0))],
+            [
+                SeqChunk([0], self.max_model_len - 1, table, state_slot=slot(r))
+                for r in range(self.max_num_seqs)
+            ],
         ]
         torch.cuda.synchronize(dev)
         base = torch.cuda.memory_allocated(dev)
         torch.cuda.reset_peak_memory_stats(dev)
         for chunks in steps:
             inp = build_step_inputs(chunks, bs, dev, self.max_group_row_tokens)
-            logits = self.model.forward_paged(inp, scratch)
+            logits = self.model.forward_paged(inp, scratch, scratch_states)
             sp = SamplingParams(temperature=1.0, top_p=0.9, top_k=50)
             states = [SamplerState.create(sp, dev) for _ in range(logits.shape[0])]
             sample(logits, states, [[0]] * logits.shape[0])
             del inp, logits
         torch.cuda.synchronize(dev)
         peak = torch.cuda.max_memory_allocated(dev) - base
-        del scratch
+        del scratch, scratch_states
         torch.cuda.empty_cache()
         log.info("profiled activation peak: %.0f MiB", peak / 2**20)
         return int(peak * 1.1)
@@ -138,7 +171,7 @@ class ContinuousBatchEngine(EngineBase):
     def activation_bytes(self) -> int:
         """Analytic worst-case transient memory of one step (fp32 compute), excluding the KV
         pool. Used only where profiling is impossible (CPU); deliberately pessimistic."""
-        c = self.model.config
+        c: Any = self.model.config
         it = self.model.dtype.itemsize
         n = self.max_num_batched_tokens
         dense = n * (3 * c.intermediate_size + 8 * c.hidden_size) * it
@@ -148,7 +181,11 @@ class ContinuousBatchEngine(EngineBase):
         per_row_token = 6 * c.num_kv_heads * c.head_dim * it
         gather = self.max_group_row_tokens * per_row_token
         logits = self.max_num_seqs * c.vocab_size * 4 * 4  # logits + sampling sort/softmax
-        return dense + prefill_attn + gather + logits
+        # hybrid: one layer's gathered decode states + recurrence temporaries
+        state = 0
+        if self.slot_bytes:
+            state = self.max_num_seqs * self.slot_bytes // len(c.linear_layers) * 6
+        return int(dense + prefill_attn + gather + logits + state)
 
     def fits_alone(self, prompt_len: int, max_tokens: int) -> bool:
         return prompt_len + max_tokens <= self.max_model_len
@@ -185,6 +222,8 @@ class ContinuousBatchEngine(EngineBase):
         self.metrics.num_waiting = len(sch.waiting)
         self.metrics.num_running = len(sch.running)
         self.metrics.kv_cache_usage = self.allocator.num_used / self.num_blocks
+        if self.slots is not None:
+            self.metrics.state_slot_usage = self.slots.num_used / self.slots.num_slots
         self.metrics.num_preemptions = sch.num_preemptions
 
     def _run(self) -> None:
@@ -219,7 +258,7 @@ class ContinuousBatchEngine(EngineBase):
         inp = build_step_inputs(
             plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens
         )
-        logits = self.model.forward_paged(inp, self.kv)
+        logits = self.model.forward_paged(inp, self.kv, self.states)
         self.scheduler.on_step_done(plan)
         sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]
         seqs: list[Seq] = [ss.payload for ss in sampled]

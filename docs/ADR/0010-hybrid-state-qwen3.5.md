@@ -50,7 +50,14 @@ layers ([DeltaNet ×3, Attention] ×6). The two layer kinds need different per-s
 9. **Invariant I4b:** every running sequence holds exactly one state slot, no slot is held by
    two sequences, and free slots + held slots = total. It is checked by `Scheduler.check()`.
 10. **A slot is zeroed when it is assigned**, not when it is freed, so a preempted-and-recomputed
-    sequence always starts from a clean state.
+    sequence always starts from a clean state. Implemented (M3.5c) in the model, not the
+    scheduler (which stays pure Python): any chunk with `start == 0` lists its slot in
+    `StepInputs.state.reset_slots`, and `forward_paged` zeroes those slots before layer 0.
+11. **Serving forward (M3.5c).** Decode rows (one token continuing a sequence) are batched in
+    the DeltaNet layers: one gather of their slots' conv and recurrent state per layer, one
+    recurrent step for the whole batch, one scatter back. Prompts and recomputes run one at a
+    time through the same chunked code as the single-sequence path, in place on their slot.
+    The pool is layer-major (`recurrent[layer, slot]`) so that gather is a single index.
 
 ## Consequences
 - **Capacity changes shape.** For Qwen3-0.6B, KV per token is the binding limit. For

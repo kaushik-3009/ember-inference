@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 import torch
 
+from ember.model.layers import gqa_attention
+
 
 class PagedKVCache:
     def __init__(
@@ -53,6 +55,7 @@ class SeqChunk:
     start: int
     block_table: Sequence[int]  # must already cover positions [0, start + len(token_ids))
     need_logits: bool = True  # sample after this chunk (False only for mid-prompt chunks, M5)
+    state_slot: int = -1  # hybrid models: the sequence's DeltaNet state slot (ADR-0010)
 
 
 @dataclass
@@ -77,6 +80,22 @@ class StepInputs:
     logits_index: torch.Tensor  # [M] flat token indices whose logits are needed (chunk order)
     groups: list[AttnGroup]
     num_tokens: int
+    state: StateInputs | None = None  # hybrid models only (chunks carry a state_slot)
+
+
+@dataclass
+class StateInputs:
+    """How the step's tokens map onto DeltaNet state slots (ADR-0010).
+
+    Decode rows (one token continuing a sequence) are batched: one gather of their slots per
+    layer. Every other chunk (a prompt, or a recompute after preemption) runs on its own through
+    the chunked prefill path, reading and writing its slot in place.
+    """
+
+    decode_index: torch.Tensor  # [D] flat token index of each decode row
+    decode_slots: torch.Tensor  # [D] its state slot
+    prefills: list[tuple[int, int, int, int]]  # (flat offset, num tokens, slot, start position)
+    reset_slots: torch.Tensor  # [R] slots of sequences starting this step (zeroed before use)
 
 
 def _group(
@@ -162,6 +181,7 @@ def build_step_inputs(
     for g in groups:
         g.token_index, g.row, g.col = dev(g.token_index), dev(g.row), dev(g.col)
         g.gather_slots, g.masked = dev(g.gather_slots), dev(g.masked)
+    state = _state_inputs(chunks, offsets, device) if chunks[0].state_slot >= 0 else None
     return StepInputs(
         input_ids=torch.tensor(ids, dtype=torch.long, device=device),
         positions=dev(torch.cat(pos)),
@@ -169,4 +189,49 @@ def build_step_inputs(
         logits_index=torch.tensor(logits_index, dtype=torch.long, device=device),
         groups=groups,
         num_tokens=len(ids),
+        state=state,
     )
+
+
+def _state_inputs(
+    chunks: Sequence[SeqChunk], offsets: list[int], device: torch.device | str
+) -> StateInputs:
+    if any(c.state_slot < 0 for c in chunks):
+        raise ValueError("either every chunk has a state slot or none does")
+    slots = [c.state_slot for c in chunks]
+    if len(set(slots)) != len(slots):
+        raise ValueError("two chunks in one step share a state slot")
+    dec_idx, dec_slots, prefills = [], [], []
+    for off, c in zip(offsets, chunks, strict=True):
+        if len(c.token_ids) == 1 and c.start > 0:
+            dec_idx.append(off)
+            dec_slots.append(c.state_slot)
+        else:
+            prefills.append((off, len(c.token_ids), c.state_slot, c.start))
+    reset = [c.state_slot for c in chunks if c.start == 0]
+
+    def t(x: list[int]) -> torch.Tensor:
+        return torch.tensor(x, dtype=torch.long).to(device, non_blocking=True)
+
+    return StateInputs(t(dec_idx), t(dec_slots), prefills, t(reset))
+
+
+def paged_attention(
+    q: torch.Tensor, kv: PagedKVCache, layer: int, inp: StepInputs, scaling: float
+) -> torch.Tensor:
+    """Reference attention over the paged pool for every token of the step (M3 path).
+
+    Per group (all decode rows together, each prefill alone): queries are scattered into a
+    padded grid and each row's context is gathered from the pool through its block table
+    (M4 replaces the gather with a kernel). q: [N, H, D], with this step's K/V already written
+    to layer `layer` of the pool -> [N, H, D]."""
+    out = torch.empty_like(q)
+    h, d = q.shape[1], q.shape[2]
+    for g in inp.groups:
+        qpad = q.new_zeros(g.num_rows, g.max_q, h, d)
+        qpad[g.row, g.col] = q[g.token_index]
+        k_ctx = kv.k[layer][g.gather_slots].to(q.dtype)  # [B, S, KV, D]
+        v_ctx = kv.v[layer][g.gather_slots].to(q.dtype)
+        o = gqa_attention(qpad, k_ctx, v_ctx, g.masked, scaling)
+        out[g.token_index] = o[g.row, g.col]
+    return out

@@ -44,3 +44,14 @@ max_tie_exemptions = 0
 logits_max_abs = 1e-3
 max_tie_exemptions = 1
 max_top1_changes = 0
+
+[qwen3_5-0_8b.paged_fp32]
+# M3.5c engine (paged KV + state slots), fp32 weights and KV. Measured 2026-11-17 (EVIDENCE
+# E-14): 50/50 exact vs HF, roomy pool (16 slots) and tight pool (23 preemptions). Exact, as the
+# ADR-0003 fp32 gate requires.
+max_tie_exemptions = 0
+
+[qwen3_5-0_8b.paged_w16a32_fp16kv]
+# M3.5c engine at serving precision (fp16-stored weights, fp16 KV). Measured 2026-11-17 (E-14):
+# 50/50 exact, 0 exemptions. Budget = measured + 1 for cuBLAS drift.
+max_tie_exemptions = 1

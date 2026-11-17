@@ -12,7 +12,8 @@ Layer pattern (0.8B): [DeltaNet, DeltaNet, DeltaNet, Attention] x 6. Differences
     (`mtp.*`); both are skipped.
 
 This module is the single-sequence reference (like M1's Qwen3Model.forward): correctness first,
-checked against Hugging Face fp32 golden fixtures. Batched serving is M3.5c.
+checked against Hugging Face fp32 golden fixtures. `forward_paged` is the serving path (M3.5c):
+paged KV for the attention layers plus a pool of DeltaNet state slots (ADR-0010).
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ import torch.nn.functional as F
 from safetensors import safe_open
 
 from ember.kv.contiguous import ContiguousKVCache
+from ember.kv.paged import PagedKVCache, StateInputs, StepInputs, paged_attention
+from ember.kv.state import StateSlotPool
 from ember.model.deltanet import (
     causal_conv1d,
     gated_delta_rule_chunked,
@@ -421,38 +424,64 @@ class Qwen35Model:
         out = out.reshape(t, c.num_heads * c.head_dim) * torch.sigmoid(gate)
         return linear(out, aw.o_proj)
 
-    def _deltanet(
-        self, lw: DeltaNetWeights, x: torch.Tensor, state: HybridState, slot: int
-    ) -> torch.Tensor:
+    def _dn_inputs(
+        self, lw: DeltaNetWeights, mixed: torch.Tensor, b: torch.Tensor, a: torch.Tensor, bsz: int
+    ) -> tuple[torch.Tensor, ...]:
+        """Post-conv [bsz*T, conv_dim] mix + beta/decay inputs -> q, k, v [B, T, H, D] and
+        g, beta [B, T, H] for the delta rule."""
         c = self.config
-        t = x.shape[0]
         hk, hv, dk, dv = c.lin_num_k_heads, c.lin_num_v_heads, c.lin_k_dim, c.lin_v_dim
-        mixed = linear(x, lw.in_proj_qkv)  # [T, conv_dim]
-        z = linear(x, lw.in_proj_z).view(t, hv, dv)
-        b = linear(x, lw.in_proj_b)
-        a = linear(x, lw.in_proj_a)
-
-        fresh = state.length == 0
-        mixed = causal_conv1d(mixed.T, lw.conv1d, state.conv[slot], fresh).T  # [T, conv_dim]
+        t = mixed.shape[0] // bsz
         q, k, v = torch.split(mixed, [hk * dk, hk * dk, hv * dv], dim=-1)
-        q = q.reshape(1, t, hk, dk)
-        k = k.reshape(1, t, hk, dk)
-        v = v.reshape(1, t, hv, dv)
+        q = q.reshape(bsz, t, hk, dk)
+        k = k.reshape(bsz, t, hk, dk)
+        v = v.reshape(bsz, t, hv, dv)
         if hv != hk:  # grouped value heads: each q/k head serves hv/hk value heads
             q = q.repeat_interleave(hv // hk, dim=2)
             k = k.repeat_interleave(hv // hk, dim=2)
-        beta = b.sigmoid()[None]
-        g = (-lw.a_log.float().exp() * F.softplus(a.float() + lw.dt_bias))[None]
+        beta = b.sigmoid().reshape(bsz, t, hv)
+        g = (-lw.a_log.float().exp() * F.softplus(a.float() + lw.dt_bias)).reshape(bsz, t, hv)
+        return q, k, v, g, beta
 
-        rec = state.recurrent[slot : slot + 1]
+    def _dn_sequence(
+        self,
+        lw: DeltaNetWeights,
+        mixed: torch.Tensor,
+        b: torch.Tensor,
+        a: torch.Tensor,
+        conv_state: torch.Tensor,
+        rec: torch.Tensor,
+        fresh: bool,
+    ) -> torch.Tensor:
+        """One sequence's T new tokens through conv + delta rule, updating `conv_state` [C, K-1]
+        and `rec` [1, H, Dk, Dv] (views into the owner's state) in place. -> [T, Hv, Dv]."""
+        t = mixed.shape[0]
+        mixed = causal_conv1d(mixed.T, lw.conv1d, conv_state, fresh).T  # [T, conv_dim]
+        q, k, v, g, beta = self._dn_inputs(lw, mixed, b, a, 1)
         if t == 1 and not fresh:
             out, new_rec = gated_delta_rule_recurrent(q, k, v, g, beta, rec)
         else:
             out, new_rec = gated_delta_rule_chunked(q, k, v, g, beta, rec)
-        state.recurrent[slot] = new_rec[0]
+        rec.copy_(new_rec)
+        return out[0]
 
-        out = rms_norm_gated(out.reshape(-1, dv), z.reshape(-1, dv), lw.norm, c.rms_norm_eps)
-        return linear(out.reshape(t, hv * dv), lw.out_proj)
+    def _dn_out(self, lw: DeltaNetWeights, core: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
+        c = self.config
+        hv, dv = c.lin_num_v_heads, c.lin_v_dim
+        out = rms_norm_gated(core.reshape(-1, dv), z.reshape(-1, dv), lw.norm, c.rms_norm_eps)
+        return linear(out.reshape(-1, hv * dv), lw.out_proj)
+
+    def _deltanet(
+        self, lw: DeltaNetWeights, x: torch.Tensor, state: HybridState, slot: int
+    ) -> torch.Tensor:
+        mixed = linear(x, lw.in_proj_qkv)  # [T, conv_dim]
+        z = linear(x, lw.in_proj_z)
+        b = linear(x, lw.in_proj_b)
+        a = linear(x, lw.in_proj_a)
+        core = self._dn_sequence(
+            lw, mixed, b, a, state.conv[slot], state.recurrent[slot : slot + 1], state.length == 0
+        )
+        return self._dn_out(lw, core, z)
 
     @torch.inference_mode()
     def forward(
@@ -491,3 +520,132 @@ class Qwen35Model:
             h = h[-1:]
         h = rms_norm(h, self.w.final_norm, c.rms_norm_eps)
         return linear(h, self.w.lm_head).float()
+
+    # ---- M3.5c: serving path: paged KV (attention layers) + state slots (DeltaNet layers) ----
+
+    def new_paged_kv_cache(
+        self, num_blocks: int, block_size: int = 16, dtype: torch.dtype | None = None
+    ) -> PagedKVCache:
+        """KV pool for the full-attention layers only (6 of 24 in 0.8B)."""
+        c = self.config
+        return PagedKVCache(
+            len(c.attn_layers), num_blocks, block_size, c.num_kv_heads, c.head_dim,
+            dtype or self.dtype, self.device,
+        )  # fmt: skip
+
+    def paged_kv_block_bytes(self, block_size: int, dtype: torch.dtype) -> int:
+        c = self.config
+        return PagedKVCache.bytes_per_block(
+            len(c.attn_layers), block_size, c.num_kv_heads, c.head_dim, dtype
+        )
+
+    @property
+    def state_slot_bytes(self) -> int:
+        c = self.config
+        return StateSlotPool.bytes_per_slot(
+            len(c.linear_layers), c.lin_num_v_heads, c.lin_k_dim, c.lin_v_dim, c.conv_dim,
+            c.conv_kernel, self.dtype,
+        )  # fmt: skip
+
+    def new_state_pool(self, num_slots: int) -> StateSlotPool:
+        c = self.config
+        return StateSlotPool(
+            len(c.linear_layers), num_slots, c.lin_num_v_heads, c.lin_k_dim, c.lin_v_dim,
+            c.conv_dim, c.conv_kernel, self.dtype, self.device,
+        )  # fmt: skip
+
+    def _attention_paged(
+        self,
+        aw: AttnWeights,
+        x: torch.Tensor,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        inp: StepInputs,
+        kv: PagedKVCache,
+        layer: int,
+    ) -> torch.Tensor:
+        c = self.config
+        n = x.shape[0]
+        qg = linear(x, aw.q_proj).view(n, c.num_heads, 2 * c.head_dim)
+        q, gate = torch.chunk(qg, 2, dim=-1)
+        gate = gate.reshape(n, c.num_heads * c.head_dim)
+        q = rms_norm(q, aw.q_norm, c.rms_norm_eps)
+        k = rms_norm(linear(x, aw.k_proj).view(n, c.num_kv_heads, c.head_dim), aw.k_norm,
+                     c.rms_norm_eps)  # fmt: skip
+        v = linear(x, aw.v_proj).view(n, c.num_kv_heads, c.head_dim)
+        q = apply_partial_rope(q, cos, sin)
+        k = apply_partial_rope(k, cos, sin)
+        kv.k[layer].index_copy_(0, inp.slot_mapping, k.to(kv.dtype))
+        kv.v[layer].index_copy_(0, inp.slot_mapping, v.to(kv.dtype))
+        out = paged_attention(q, kv, layer, inp, self.scaling)
+        out = out.reshape(n, c.num_heads * c.head_dim) * torch.sigmoid(gate)
+        return linear(out, aw.o_proj)
+
+    def _deltanet_paged(
+        self, lw: DeltaNetWeights, x: torch.Tensor, si: StateInputs, states: StateSlotPool,
+        layer: int,
+    ) -> torch.Tensor:  # fmt: skip
+        c = self.config
+        mixed = linear(x, lw.in_proj_qkv)  # [N, conv_dim]
+        z = linear(x, lw.in_proj_z)
+        b = linear(x, lw.in_proj_b)
+        a = linear(x, lw.in_proj_a)
+        core = x.new_empty(x.shape[0], c.lin_num_v_heads, c.lin_v_dim)
+        conv_l, rec_l = states.conv[layer], states.recurrent[layer]
+
+        # Prompts (and recomputes): one sequence at a time, chunked delta rule, in-place on
+        # the slot. Same code as the single-sequence path.
+        for off, t, slot, start in si.prefills:
+            sl = slice(off, off + t)
+            core[sl] = self._dn_sequence(
+                lw, mixed[sl], b[sl], a[sl], conv_l[slot], rec_l[slot : slot + 1], start == 0
+            )
+
+        # Decode rows: all together. Gather each row's conv inputs and recurrent state from its
+        # slot, run one recurrent step for the whole batch, scatter the new state back.
+        d = si.decode_index.numel()
+        if d:
+            idx, slots = si.decode_index, si.decode_slots
+            xm = mixed[idx]  # [D, C]
+            full = torch.cat([conv_l[slots], xm[:, :, None]], dim=-1)  # [D, C, K]
+            conv_l[slots] = full[:, :, 1:]
+            mc = F.silu(F.conv1d(full, lw.conv1d, None, padding=0, groups=full.shape[1]))
+            q, k, v, g, beta = self._dn_inputs(lw, mc[:, :, -1], b[idx], a[idx], d)
+            out, new_rec = gated_delta_rule_recurrent(q, k, v, g, beta, rec_l[slots])
+            rec_l[slots] = new_rec
+            core[idx] = out[:, 0]
+        return self._dn_out(lw, core, z)
+
+    @torch.inference_mode()
+    def forward_paged(
+        self, inp: StepInputs, kv: PagedKVCache, states: StateSlotPool | None = None
+    ) -> torch.Tensor:
+        """One continuous-batching step over a ragged batch (ADR-0009 + ADR-0010).
+
+        Every chunk carries its sequence's state slot. Linear layers and the MLP run on the flat
+        [N, hidden] batch; attention layers read the paged KV pool; DeltaNet layers read and
+        write the state slots. Returns fp32 logits for `inp.logits_index`: [M, vocab]."""
+        if states is None or inp.state is None:
+            raise ValueError("Qwen3.5 needs a state pool and chunks with state slots")
+        c = self.config
+        si = inp.state
+        if si.reset_slots.numel():
+            states.reset(si.reset_slots)
+        cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
+
+        h = F.embedding(inp.input_ids, self.w.embed).to(self.dtype)
+        for i, lw in enumerate(self.w.layers):
+            residual = h
+            x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
+            if lw.attn is not None:
+                mix = self._attention_paged(lw.attn, x, cos, sin, inp, kv, self.slot[i])
+            else:
+                assert lw.lin is not None
+                mix = self._deltanet_paged(lw.lin, x, si, states, self.slot[i])
+            h = residual + mix
+            residual = h
+            x = rms_norm(h, lw.post_attn_norm, c.rms_norm_eps)
+            h = residual + swiglu_mlp(x, lw.gate_proj, lw.up_proj, lw.down_proj)
+
+        last = rms_norm(h[inp.logits_index], self.w.final_norm, c.rms_norm_eps)
+        return linear(last, self.w.lm_head).float()

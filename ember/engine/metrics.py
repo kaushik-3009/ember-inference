@@ -51,6 +51,7 @@ class EngineMetrics:
         self.num_waiting = 0
         self.num_running = 0
         self.kv_cache_usage = 0.0  # fraction of the KV budget reserved by the running batch
+        self.state_slot_usage = 0.0  # hybrid models: fraction of DeltaNet state slots held
         self.prefix_cache_hit_rate = 0.0  # placeholder until M5 (always 0 here)
         self.num_preemptions = 0  # cumulative (M3 recompute preemptions)
         self.healthy = True
@@ -66,6 +67,7 @@ class EngineMetrics:
                 ("ember_num_requests_waiting", "gauge", "Requests admitted but not running (queue depth)", self.num_waiting),
                 ("ember_num_requests_running", "gauge", "Requests in the running batch", self.num_running),
                 ("ember_kv_cache_usage_ratio", "gauge", "Fraction of the KV cache in use (blocks used / total)", self.kv_cache_usage),
+                ("ember_state_slot_usage_ratio", "gauge", "Fraction of DeltaNet state slots held (hybrid models; 0 otherwise)", self.state_slot_usage),
                 ("ember_prefix_cache_hit_rate", "gauge", "Token-weighted prefix cache hit rate (M5; 0 until then)", self.prefix_cache_hit_rate),
                 ("ember_prompt_tokens_total", "counter", "Prompt tokens processed", self.prompt_tokens_total),
                 ("ember_generation_tokens_total", "counter", "Tokens generated", self.generation_tokens_total),

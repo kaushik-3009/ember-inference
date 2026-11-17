@@ -11,13 +11,13 @@ import torch.nn.functional as F
 from ember.config import ModelConfig
 from ember.kv.batched import BatchedKVCache
 from ember.kv.contiguous import ContiguousKVCache
-from ember.kv.paged import PagedKVCache, StepInputs
+from ember.kv.paged import PagedKVCache, StepInputs, paged_attention
+from ember.kv.state import StateSlotPool
 from ember.model.layers import (
     RotaryEmbedding,
     apply_rope,
     batched_causal_attention,
     causal_attention,
-    gqa_attention,
     linear,
     rms_norm,
     swiglu_mlp,
@@ -199,8 +199,21 @@ class Qwen3Model:
             dtype or self.dtype, self.device,
         )  # fmt: skip
 
+    def paged_kv_block_bytes(self, block_size: int, dtype: torch.dtype) -> int:
+        c = self.config
+        return PagedKVCache.bytes_per_block(
+            c.num_layers, block_size, c.num_kv_heads, c.head_dim, dtype
+        )
+
+    state_slot_bytes = 0  # dense model: no per-sequence state besides KV
+
+    def new_state_pool(self, num_slots: int) -> StateSlotPool | None:
+        return None
+
     @torch.inference_mode()
-    def forward_paged(self, inp: StepInputs, kv: PagedKVCache) -> torch.Tensor:
+    def forward_paged(
+        self, inp: StepInputs, kv: PagedKVCache, states: StateSlotPool | None = None
+    ) -> torch.Tensor:
         """One step over a ragged batch: prefill chunks and decode tokens mixed freely.
 
         Linear layers run on the flat [N, hidden] token batch (no padding). Attention runs per
@@ -225,14 +238,7 @@ class Qwen3Model:
             kv.k[i].index_copy_(0, inp.slot_mapping, k.to(kv.dtype))
             kv.v[i].index_copy_(0, inp.slot_mapping, v.to(kv.dtype))
 
-            out = torch.empty_like(q)
-            for g in inp.groups:
-                qpad = q.new_zeros(g.num_rows, g.max_q, c.num_heads, c.head_dim)
-                qpad[g.row, g.col] = q[g.token_index]
-                k_ctx = kv.k[i][g.gather_slots].to(self.dtype)  # [B, S, KV, D]
-                v_ctx = kv.v[i][g.gather_slots].to(self.dtype)
-                o = gqa_attention(qpad, k_ctx, v_ctx, g.masked, self.scaling)
-                out[g.token_index] = o[g.row, g.col]
+            out = paged_attention(q, kv, i, inp, self.scaling)
             out = out.reshape(n, c.num_heads * c.head_dim)
             h = residual + linear(out, lw.o_proj)
             residual = h

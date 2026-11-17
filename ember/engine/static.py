@@ -32,6 +32,7 @@ class StaticBatchEngine(EngineBase):
         memory_budget_bytes: int | None = None,
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
+        self.model: Qwen3Model = model
         self.max_batch_size = max_batch_size
         self.batch_window_s = batch_window_s
         c = model.config

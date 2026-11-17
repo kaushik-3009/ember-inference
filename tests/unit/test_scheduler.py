@@ -1,4 +1,5 @@
-"""Scheduler simulation without a model: invariants I1 (conservation), I4 (ownership), budget
+"""Scheduler simulation without a model: invariants I1 (conservation), I4 (ownership), I4b
+(state-slot ownership, hybrid models), budget
 limits, FCFS admission, preemption by recompute, and liveness on random workloads."""
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from hypothesis import strategies as st
 
 from ember.engine.scheduler import SchedSeq, Scheduler, blocks_for
 from ember.kv.allocator import BlockAllocator
+from ember.kv.state import SlotAllocator
 
 BS = 4
 MAX_LEN = 48
@@ -19,8 +21,10 @@ def _simulate(
     num_blocks: int,
     max_num_seqs: int = 4,
     budget: int = 64,
+    num_slots: int | None = None,
 ) -> tuple[Scheduler, dict[str, list[int]], list[str]]:
-    sch = Scheduler(BlockAllocator(num_blocks), BS, max_num_seqs, budget, MAX_LEN)
+    slots = SlotAllocator(num_slots) if num_slots else None
+    sch = Scheduler(BlockAllocator(num_blocks), BS, max_num_seqs, budget, MAX_LEN, slots=slots)
     target: dict[str, int] = {}  # total length at which a sequence finishes
     seqs: dict[str, SchedSeq] = {}
     first_admission: list[str] = []
@@ -35,11 +39,13 @@ def _simulate(
             sch.add(seqs[sid])
         plan = sch.schedule()
         sch.check()
-        assert len(sch.running) <= max_num_seqs
+        assert len(sch.running) <= min(max_num_seqs, num_slots or max_num_seqs)
         assert plan.num_prefill_tokens + plan.num_decode_tokens <= budget
         assert len(plan.seqs) == len({id(s) for s in plan.seqs})
         for ss, ch in zip(plan.seqs, plan.chunks, strict=True):
             assert ss in sch.running
+            assert ch.state_slot == ss.state_slot
+            assert (ss.state_slot >= 0) == (slots is not None)
             assert ch.start == ss.num_computed  # resume exactly where the cache ends (I5)
             assert ch.start + len(ch.token_ids) == len(ss.tokens)  # ...and compute everything
             assert len(ss.block_table) >= blocks_for(len(ss.tokens), BS)
@@ -54,6 +60,8 @@ def _simulate(
         step += 1
         assert step < 5_000, "no progress (livelock)"
     assert sch.alloc.num_free == num_blocks
+    if slots is not None:
+        assert slots.num_free == num_slots
     return sch, {k: v.tokens for k, v in seqs.items()}, first_admission
 
 
@@ -73,11 +81,12 @@ def _expected(i: int, plen: int, mx: int) -> list[int]:
     ),
     num_blocks=st.integers(blocks_for(MAX_LEN, BS) + 1, 40),
     max_num_seqs=st.integers(1, 6),
+    num_slots=st.one_of(st.none(), st.integers(1, 6)),
 )
 def test_random_workloads_finish_with_correct_tokens(
-    reqs: list[tuple[int, int, int]], num_blocks: int, max_num_seqs: int
+    reqs: list[tuple[int, int, int]], num_blocks: int, max_num_seqs: int, num_slots: int | None
 ) -> None:
-    _, out, first = _simulate(reqs, num_blocks, max_num_seqs)
+    _, out, first = _simulate(reqs, num_blocks, max_num_seqs, num_slots=num_slots)
     for i, (_, plen, mx) in enumerate(reqs):
         assert out[f"r{i}"] == _expected(i, plen, mx)
     # FCFS: first admissions happen in arrival order (ties broken by submission order).
@@ -117,3 +126,56 @@ def test_preemption_is_lifo() -> None:
 def test_pool_too_small_for_one_sequence_is_rejected() -> None:
     with pytest.raises(ValueError, match="cannot hold"):
         Scheduler(BlockAllocator(blocks_for(MAX_LEN, BS)), BS, 4, 64, MAX_LEN)
+
+
+# ---- hybrid models: DeltaNet state slots (ADR-0010) -------------------------------------------
+
+
+def test_slots_cap_running_and_admission_waits_for_a_slot() -> None:
+    slots = SlotAllocator(2)
+    sch = Scheduler(BlockAllocator(40), BS, 8, 64, MAX_LEN, slots=slots)
+    assert sch.max_num_seqs == 2
+    seqs = [SchedSeq(f"s{i}", [1, 2, 3]) for i in range(3)]
+    for s in seqs:
+        sch.add(s)
+    plan = sch.schedule()
+    assert plan.seqs == seqs[:2]  # plenty of blocks, but only two slots
+    assert sorted(s.state_slot for s in seqs[:2]) == [0, 1]
+    assert seqs[2].state_slot == -1
+    sch.on_step_done(plan)
+    sch.check()
+    for s in plan.seqs:
+        s.tokens.append(0)
+    held = seqs[0].state_slot
+    sch.finish(seqs[0])  # its slot comes back and the waiting sequence gets it
+    plan = sch.schedule()
+    assert seqs[2] in plan.seqs
+    assert seqs[2].state_slot == held
+    sch.check()
+
+
+def test_preemption_frees_the_state_slot() -> None:
+    slots = SlotAllocator(4)
+    sch = Scheduler(BlockAllocator(14), BS, 4, 64, MAX_LEN, slots=slots)
+    for i in range(4):
+        sch.add(SchedSeq(f"s{i}", list(range(8))))
+    plan = sch.schedule()
+    sch.on_step_done(plan)
+    while not plan.preempted:
+        for s in plan.seqs:
+            s.tokens.append(0)
+        plan = sch.schedule()
+        sch.on_step_done(plan)
+        sch.check()  # I4b holds through the preemption
+    for v in plan.preempted:
+        assert v.state_slot == -1
+    assert slots.num_used == len(sch.running)
+
+
+def test_slot_allocator_rejects_double_free() -> None:
+    a = SlotAllocator(2)
+    s = a.allocate()
+    a.free(s)
+    with pytest.raises(ValueError, match="double free"):
+        a.free(s)
+    a.check()

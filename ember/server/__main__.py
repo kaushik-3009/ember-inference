@@ -1,4 +1,7 @@
-"""Run the server: python -m ember.server --model-dir ~/models/qwen3-0.6b [--port 8000]"""
+"""Run the server: python -m ember.server --model-dir ~/models/qwen3-0.6b [--port 8000]
+
+The model class (dense Qwen3 or hybrid Qwen3.5) is picked from the checkpoint's config.json.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from ember.engine.base import EngineBase
 from ember.engine.continuous import ContinuousBatchEngine
 from ember.engine.static import StaticBatchEngine
 from ember.model.qwen3 import Qwen3Model
+from ember.model.registry import load_model
 from ember.server.app import create_app
 from ember.tokenizer import Tokenizer
 
@@ -39,22 +43,29 @@ def main() -> None:
         help="storage of the big matrices; compute is always fp32 (W16A32 for float16)",
     )  # fmt: skip
     ap.add_argument("--num-blocks", type=int, default=None, help="default: fill free VRAM")
+    ap.add_argument(
+        "--num-state-slots", type=int, default=None,
+        help="hybrid models: DeltaNet state slots (default: max-num-seqs if it fits)",
+    )  # fmt: skip
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
 
     model_dir = args.model_dir.expanduser()
-    model = Qwen3Model.from_pretrained(
+    model = load_model(
         model_dir, args.device, torch.float32, weight_dtype=KV_DTYPES[args.weight_dtype]
     )
     tok = Tokenizer(model_dir)
     engine: EngineBase
     if args.engine == "static":
+        if not isinstance(model, Qwen3Model):
+            raise SystemExit("the static engine (M2) supports dense Qwen3 only")
         engine = StaticBatchEngine(model, tok, args.max_batch_size, args.max_model_len)
     else:
         engine = ContinuousBatchEngine(
             model, tok, max_model_len=args.max_model_len, max_num_seqs=args.max_num_seqs,
             max_num_batched_tokens=args.max_num_batched_tokens, block_size=args.block_size,
             kv_dtype=KV_DTYPES[args.kv_dtype], num_blocks=args.num_blocks,
+            num_state_slots=args.num_state_slots,
         )  # fmt: skip
     engine.start()
     app = create_app(engine, args.served_model_name or model_dir.name, args.max_concurrency)
