@@ -183,8 +183,86 @@ Common to E-1 through E-4:
   but the ranges overlap with HF sdpa, and at 1024 sdpa wins. Prefill medians favour Ember by
   19–40%, but that is not a claim worth making until the measurement is less noisy.
 
+### E-7: Static batching reproduces single-sequence greedy output (fp32); serving API behaviour
+- Date: 2026-11-17. Commit: `4b29532` (batching), tests re-run green at `fa4edeb`.
+- Commands: `pytest tests/golden/test_batch_equivalence.py` (GPU, real weights);
+  `pytest tests/unit tests/integration` (CPU, tiny random model; also in hosted CI).
+- Raw: static batches of 8 and 25 reproduce **all 50** golden greedy sequences
+  (`2 passed`). Unit and integration: `50 passed`. These cover batched prefill logits vs
+  single (atol 1e-5), streaming == non-streaming text, seeded sampling reproducibility, stop
+  strings spanning tokens, client disconnect → cancel, 429 at max concurrency, the `/metrics`
+  series, sampler χ² (7 dof, p > 0.001) and repetition penalty == HF.
+- Limitations: fp32 only. In fp32 the batched GEMM shapes did not flip any of the 1,600 greedy
+  tokens here; that is an observation on this GPU/cuBLAS, not a guarantee (batch invariance is
+  not promised by cuBLAS). The hosted CI run of these tests is pending the push of this commit.
+
+### E-8: M2 serving baseline — Ember (static batching) vs vLLM vs llama.cpp on the same GPU and prompts
+- Date: 2026-11-17. Commit: `6c4c499` (clean). GPU, driver and OS as E-1. Engines:
+  - **Ember** M2: static batching, max batch 8, fp32 weights + fp32 KV, memory budget for
+    KV + activations = free VRAM − 384 MiB = **529 MiB** at startup.
+  - **vLLM 0.34.0** (torch 2.14.0+cu130): `--dtype float16 --max-model-len 1024
+    --gpu-memory-utilization 0.75 --kv-cache-memory 1000000000`. It chose the TRITON_ATTN backend
+    (its log: FlashAttention-2 needs compute capability ≥ 8) and used CUDA graphs (default).
+    The defaults fail to start on this GPU: utilization 0.85 > 3.18 GiB free, and automatic KV
+    sizing left 8 blocks after graph capture.
+  - **llama.cpp** commit `d3c3e242c16b8cbf51400fad410cd69b22d64f35`, built with CUDA 12.4,
+    sm_75: `llama-server -ngl 99 --parallel 8 --ctx-size 8192 --cont-batching --jinja` on an
+    **f16** GGUF converted from the same checkpoint. (The f32 GGUF is 3.0 GB because GGUF stores
+    the tied output matrix separately, and does not fit with a KV cache.)
+- Command: `scripts/bench_compare.sh m2` (→ `scripts/bench_serving.sh` per engine →
+  `python -m bench.loadgen`).
+- Input: seeded synthetic workloads, identical on all engines. Verified from each server's
+  `usage`: the same prompt token counts and exactly the requested output tokens on every
+  engine (`ignore_eos`). **chat**: 32 requests, prompt median 120 tokens (39–460), output
+  lognormal median ~128 (16–256), 4,811 output tokens in total. **long**: 32 requests, prompt
+  median 520 tokens (469–569), 64 output tokens each. Chat template with
+  `enable_thinking=false` on all engines. Rates: offline (all at t=0) and Poisson 0.25 / 0.5 /
+  1 / 2 req/s. Temperature 0. All **960/960 requests succeeded** (0 errors, 0 HTTP 429).
+- Raw: `bench/results/loadgen_{ember,vllm,llamacpp}-m2_*.json` (30 files, with per-request data
+  and GPU clock samples). Excerpt (client-side; TTFT p50 / p99, TPOT p50 / p99 in ms; output
+  tok/s over the run's wall time):
+
+  | Engine | chat offline tok/s | chat @0.25: TTFT p50/p99 | chat @0.25: TPOT p50/p99 | chat @1: TTFT p99 | long @0.5: TTFT p50/p99 | long @0.5: TPOT p50/p99 |
+  |---|---|---|---|---|---|---|
+  | Ember M2 (fp32, static) | 47.0 | 4,762 / 25,141 | 50.7 / 79.2 | 82,958 | 9,564 / 17,545 | 55.5 / 63.2 |
+  | vLLM 0.34 (fp16) | 73.1 | 578 / 1,488 | 202.2 / 217.6 | 2,129 | 6,125 / 23,265 | 484.0 / 549.0 |
+  | llama.cpp (f16) | **116.0** | **133 / 330** | **41.0 / 79.5** | 2,005 | **102 / 343** | **18.2 / 29.8** |
+
+- **Max request rate holding an SLO** (SLO defined in this entry and kept fixed for later
+  milestones: p99 TTFT ≤ 2 s **and** p99 TPOT ≤ 100 ms; highest tested rate that meets it):
+
+  | Engine | chat | long |
+  |---|---|---|
+  | Ember M2 | none ≥ 0.25 req/s (p99 TTFT 25 s at 0.25) | 0.25 req/s (p99 TTFT 7.4 s ✗) → **none** |
+  | vLLM (fp16) | none (p99 TPOT ≥ 218 ms at every rate) | none |
+  | llama.cpp (f16) | **0.5 req/s** (at 1.0, p99 TTFT 2.005 s ✗) | **≥ 2 req/s** (the highest rate tested) |
+
+- Where Ember loses, and why (diagnosed from M0/M1 measurements, not yet profiled):
+  1. **Head-of-line blocking.** Static batching makes new requests wait for the whole running
+     batch, so TTFT is dominated by queueing even at 0.25 req/s. Continuous batching (M3)
+     targets this.
+  2. **fp32 weights and KV** (ADR-0007) double the bytes per decode step, and the 529 MiB
+     budget for fp32 KV + activations caps the batch size (long prompts fit few per batch).
+     fp16 KV (M3) and W16A32 weights (M3.5) target this.
+  3. **Host-bound decode steps** (E-6): CUDA graphs come in M4.
+- Where vLLM loses on this GPU: TPOT ≈ 200 ms at batch ≤ 8. That is consistent with E-3
+  (cuBLAS fp16 GEMMs at small M run at ~7 GB/s on TU117), but not profiled. vLLM still beats
+  Ember on offline throughput and TTFT thanks to continuous batching. This is **not**
+  representative of vLLM on supported GPUs.
+- llama.cpp's TTFT of ~100–140 ms for ~520-token prompts implies ≈ 4.6 TFLOPS effective in
+  prefill (2 × ~0.44 B non-embedding params × 520 tokens / 0.1 s), about 75% of the nominal
+  fp16 rate. That is plausible for its fp16 CUDA kernels, but not profiled.
+- Limitations: precision differs (Ember fp32 vs the baselines in fp16), so this is a
+  system-level comparison on this GPU, not a kernel comparison. vLLM in fp32 was not run (time).
+  Synthetic prompts, not ShareGPT. 32 requests per point (p99 ≈ the worst request). One run per
+  point, laptop GPU with unlocked clocks (sampled in each JSON). The machine was otherwise idle
+  (no compile or install running), unlike an earlier discarded run. The SLO is an engineering
+  choice for this report, not a standard.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
 |---|---|---|---|
 | 7B/8B golden tests + serving benchmark | ≥16 GB GPU | `scripts/accept.sh --model <8B>` (M7) | PENDING |
+| vLLM fp32 on this GPU (precision-matched to Ember M1–M3) | time only | `VLLM_DTYPE=float32 ENGINES=vllm scripts/bench_compare.sh m2-fp32` (KV size may need lowering) | PENDING |
+| Profiles explaining vLLM's ~200 ms TPOT and llama.cpp's prefill rate | Nsight / torch profiler | — | PENDING |

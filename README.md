@@ -7,7 +7,7 @@ kernels) serving Qwen3-0.6B and Qwen3.5-0.8B on a single NVIDIA GPU.
 - Decisions: [docs/ADR/](docs/ADR/)
 - Every measured number: [docs/EVIDENCE.md](docs/EVIDENCE.md)
 
-Status: M0 and M1 done (Qwen3-0.6B fp32 forward pass matches HF bit-for-bit; 50/50 greedy prompts exact). Next: M2 (batching + HTTP API).
+Status: M0–M2 done. Qwen3-0.6B fp32 forward pass matches HF bit-for-bit (50/50 greedy); OpenAI-compatible server with SSE, cancellation, 429 backpressure and /metrics; first baseline vs vLLM and llama.cpp on the same GPU (EVIDENCE E-8 — Ember currently loses). Next: M3 (paged KV cache + continuous batching).
 
 ## Dev setup (WSL2 / Linux)
 

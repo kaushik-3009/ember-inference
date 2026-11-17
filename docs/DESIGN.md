@@ -355,7 +355,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   cache, greedy loop, tokenizer + chat template. Golden fixtures for Qwen3-0.6B.
   *Exit:* logits within tolerance, 50/50 prompts exact greedy match (with the tie rule in fp16),
   tiny-model tests in hosted CI. Single-stream decode tok/s recorded as the first baseline.
-- [ ] **M2 — Naive static batching + HTTP API + streaming; first benchmark baseline.** Padded batch
+- [x] **M2 — Naive static batching + HTTP API + streaming; first benchmark baseline.** (done 2026-11-17; EVIDENCE E-7, E-8; ADR-0008) Padded batch
   forward, sampler (temperature/top-k/top-p/repetition penalty/stop), FastAPI SSE,
   cancellation, max-concurrency + 429, `/metrics` skeleton, load generator, first vLLM and
   llama.cpp baseline runs (or documented blockers).
