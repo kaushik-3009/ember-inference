@@ -15,6 +15,12 @@ Native Windows has no official Triton or vLLM wheels. WSL2 Ubuntu is installed a
    Nsight Compute counter access, and the WDDM watchdog still applies.
 3. **Cloud GPU only.** Real numbers on a modern GPU, but every iteration costs money, and the
    "build from scratch on modest hardware" story is lost.
+4. **Kaggle T4 notebooks for benchmarks, local GPU for development** (considered 2026-11-17,
+   **declined by the user**). The T4 offers ~1.7× the bandwidth (spec), fp16 tensor cores and
+   16 GB, so Qwen3.5-2B fp16, 7B/8B INT4 and a vLLM baseline would fit. Costs: ephemeral
+   sessions, a ~30 GPU-hour weekly quota (reported by third parties, not documented by Kaggle),
+   queueing, and a second hardware target to keep green. Decision: one GPU, measured honestly.
+   The harness stays portable, so a T4 or another cloud run can be added later without porting.
 
 ## Decision
 Option 2 for all development and the primary benchmarks. Everything is scripted so it runs
