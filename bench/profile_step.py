@@ -1,6 +1,6 @@
 """Where does an M3 engine step's time go? Wall time vs GPU busy time, per phase.
 
-    python -m bench.profile_step [--iters 20] [--kv-dtype float16]
+    python -m bench.profile_step [--iters 20] [--kv-dtype float16] [--weight-dtype float16]
 
 For each step shape (decode rows x context, a prefill alone, decode + prefill mixed) it runs the
 same phases as `ContinuousBatchEngine.step`:
@@ -150,8 +150,11 @@ def main() -> None:
     ap.add_argument("--model-dir", type=Path, default=Path.home() / "models/qwen3-0.6b")
     ap.add_argument("--iters", type=int, default=20)
     ap.add_argument("--kv-dtype", choices=["float16", "float32"], default="float16")
+    ap.add_argument("--weight-dtype", choices=["float16", "float32"], default="float16")
     a = ap.parse_args()
-    model = Qwen3Model.from_pretrained(a.model_dir, "cuda", torch.float32)
+    model = Qwen3Model.from_pretrained(
+        a.model_dir, "cuda", torch.float32, weight_dtype=getattr(torch, a.weight_dtype)
+    )
     kv_dtype = getattr(torch, a.kv_dtype)
     max_ctx = 600
     kv = model.new_paged_kv_cache(14 * (-(-max_ctx // BS)), BS, kv_dtype)  # 14 rows' worth
