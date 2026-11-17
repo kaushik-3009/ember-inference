@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download a model snapshot pinned to an exact commit, then verify the safetensors SHA-256
 # against the LFS pointer the Hub publishes.
-# Usage: scripts/download.sh [qwen3-0.6b]
+# Usage: scripts/download.sh [qwen3-0.6b|qwen3.5-0.8b]
 # Models land in $EMBER_MODELS (default: ~/models), on the WSL ext4 filesystem (ADR-0002).
 set -euo pipefail
 
@@ -13,6 +13,12 @@ case "$name" in
     repo="Qwen/Qwen3-0.6B"
     rev="c1899de289a04d12100db370d81485cdf75e47ca"
     files=(config.json generation_config.json tokenizer.json tokenizer_config.json vocab.json merges.txt LICENSE model.safetensors)
+    ;;
+  qwen3.5-0.8b)
+    repo="Qwen/Qwen3.5-0.8B"
+    rev="2fc06364715b967f1860aea9cf38778875588b17"
+    # No generation_config.json upstream; the chat template ships as its own file.
+    files=(config.json tokenizer.json tokenizer_config.json chat_template.jinja vocab.json merges.txt LICENSE model.safetensors.index.json model.safetensors-00001-of-00001.safetensors)
     ;;
   *) echo "unknown model: $name" >&2; exit 2 ;;
 esac
