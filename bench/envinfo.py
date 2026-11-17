@@ -27,7 +27,7 @@ def env_info() -> dict[str, Any]:
     info: dict[str, Any] = {
         "timestamp_utc": _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds"),
         "git_sha": _run(["git", "rev-parse", "HEAD"]),
-        "git_dirty": _run(["git", "status", "--porcelain"]) != "",
+        "git_dirty": _run(["git", "status", "--porcelain", "--untracked-files=no"]) != "",
         "python": platform.python_version(),
         "platform": platform.platform(),
         "torch": torch.__version__,
