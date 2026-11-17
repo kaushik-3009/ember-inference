@@ -185,6 +185,7 @@ class Result:
     output_tokens: int = 0
     prompt_tokens: int = 0
     finish_reason: str | None = None
+    usage_reported: bool = False
     error: str | None = None
 
 
@@ -218,6 +219,8 @@ async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Re
         "stream": True,
         "ignore_eos": True,
         "stream_options": {"include_usage": True},
+        # Identical prompts on every engine: Qwen3's template with thinking disabled.
+        "chat_template_kwargs": {"enable_thinking": False},
     }
     t0 = time.perf_counter()
     res = Result(ok=False, status=0)
@@ -233,6 +236,7 @@ async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Re
                     continue
                 d = json.loads(line[6:])
                 if d.get("usage"):
+                    res.usage_reported = True
                     res.output_tokens = d["usage"].get("completion_tokens", 0)
                     res.prompt_tokens = d["usage"].get("prompt_tokens", 0)
                 ch = d.get("choices") or []
@@ -246,6 +250,10 @@ async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Re
                         res.chunk_gaps.append(now - last)
                     last = now
         res.e2e = time.perf_counter() - t0
+        if not res.usage_reported:
+            # No usage block in the stream: count content chunks (one token per chunk on
+            # servers without speculative decoding). Recorded so the report can say so.
+            res.output_tokens = len(res.chunk_gaps) + (1 if res.ttft is not None else 0)
         res.ok = res.ttft is not None and res.finish_reason in ("length", "stop")
         if not res.ok and res.error is None:
             res.error = f"finish_reason={res.finish_reason} ttft={res.ttft}"
@@ -296,6 +304,7 @@ def summarize(results: list[Result], wall: float) -> dict[str, Any]:
         "wall_s": wall,
         "output_tokens": out_tokens,
         "output_tok_s": out_tokens / wall if wall else None,
+        "token_counts_from": "usage" if all(r.usage_reported for r in ok) else "chunk_count",
         "ttft_ms_p50": ms(pct(ttft, 50)),
         "ttft_ms_p99": ms(pct(ttft, 99)),
         "itl_ms_p50": ms(pct(gaps, 50)),

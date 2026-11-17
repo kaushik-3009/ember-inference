@@ -49,6 +49,7 @@ class ChatCompletionRequest(BaseModel):
     user: str | None = None  # used as the tenant id
     ignore_eos: bool = False  # extension, for benchmarks
     enable_thinking: bool = False  # Qwen3 chat-template switch
+    chat_template_kwargs: dict[str, Any] | None = None  # vLLM/llama.cpp-compatible form
 
 
 def _error(
@@ -94,9 +95,12 @@ def create_app(
             )
 
         try:
+            template_kwargs = {
+                "enable_thinking": body.enable_thinking,
+                **(body.chat_template_kwargs or {}),
+            }
             prompt_ids = engine.tok.encode_chat(
-                [m.model_dump() for m in body.messages], add_generation_prompt=True,
-                enable_thinking=body.enable_thinking,
+                [m.model_dump() for m in body.messages], add_generation_prompt=True, **template_kwargs
             )  # fmt: skip
             stop = (body.stop,) if isinstance(body.stop, str) else tuple(body.stop or ())
             params = SamplingParams(
