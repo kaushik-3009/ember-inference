@@ -1,0 +1,84 @@
+"""Reference implementations of the decoder's building blocks.
+
+These are plain PyTorch, written to match Hugging Face's operation order so the fp32 golden
+tests can demand exact greedy agreement (ADR-0003/0007). Custom Triton kernels in M4 are tested
+against these functions.
+
+Shapes use a flat token dimension T (all tokens of the step, no padding); that is the layout the
+paged/batched engine keeps from M3 on.
+"""
+
+from __future__ import annotations
+
+import torch
+import torch.nn.functional as F
+
+
+def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
+    """RMSNorm over the last dim. Statistics in fp32, then scale in the input dtype (as HF)."""
+    in_dtype = x.dtype
+    x32 = x.to(torch.float32)
+    variance = x32.pow(2).mean(-1, keepdim=True)
+    x32 = x32 * torch.rsqrt(variance + eps)
+    return weight * x32.to(in_dtype)
+
+
+class RotaryEmbedding:
+    """Default ("rotate-half") RoPE. cos/sin are computed on demand from absolute positions."""
+
+    def __init__(self, head_dim: int, theta: float, device: torch.device | str) -> None:
+        # Computed on CPU in fp32 exactly like HF, then moved, so the frequencies are bit-identical.
+        inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2, dtype=torch.float) / head_dim))
+        self.inv_freq = inv_freq.to(device)
+        self.head_dim = head_dim
+
+    def cos_sin(
+        self, positions: torch.Tensor, dtype: torch.dtype
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """positions: [T] int64 -> cos, sin: [T, head_dim]."""
+        freqs = positions[:, None].float() * self.inv_freq
+        emb = torch.cat((freqs, freqs), dim=-1)
+        return emb.cos().to(dtype), emb.sin().to(dtype)
+
+
+def rotate_half(x: torch.Tensor) -> torch.Tensor:
+    half = x.shape[-1] // 2
+    return torch.cat((-x[..., half:], x[..., :half]), dim=-1)
+
+
+def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    """x: [T, H, D]; cos/sin: [T, D]."""
+    return x * cos[:, None, :] + rotate_half(x) * sin[:, None, :]
+
+
+def causal_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    q_positions: torch.Tensor,
+    k_positions: torch.Tensor,
+    scaling: float,
+) -> torch.Tensor:
+    """Grouped-query causal attention for one sequence.
+
+    q: [T, H, D]; k, v: [S, KV, D] (all cached keys incl. the new ones);
+    q_positions: [T]; k_positions: [S]. A query attends to keys with position <= its own.
+    Returns [T, H, D].
+    """
+    num_heads, num_kv = q.shape[1], k.shape[1]
+    group = num_heads // num_kv
+    # Head h uses kv head h // group (HF's repeat_kv layout).
+    k = k.repeat_interleave(group, dim=1)
+    v = v.repeat_interleave(group, dim=1)
+    qh, kh, vh = q.transpose(0, 1), k.transpose(0, 1), v.transpose(0, 1)  # [H, *, D]
+    scores = torch.matmul(qh, kh.transpose(1, 2)) * scaling  # [H, T, S]
+    mask = k_positions[None, :] > q_positions[:, None]  # [T, S] True = masked
+    scores = scores.masked_fill(mask, float("-inf"))
+    probs = torch.softmax(scores, dim=-1, dtype=torch.float32).to(q.dtype)
+    return torch.matmul(probs, vh).transpose(0, 1)  # [T, H, D]
+
+
+def swiglu_mlp(
+    x: torch.Tensor, gate: torch.Tensor, up: torch.Tensor, down: torch.Tensor
+) -> torch.Tensor:
+    return F.linear(F.silu(F.linear(x, gate)) * F.linear(x, up), down)
