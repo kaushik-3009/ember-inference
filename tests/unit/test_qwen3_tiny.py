@@ -103,3 +103,20 @@ def test_greedy_matches_hf_generate(hf_model: object, ours: Qwen3Model) -> None:
 
 def test_tied_lm_head_shares_storage(ours: Qwen3Model) -> None:
     assert ours.w.lm_head.data_ptr() == ours.w.embed.data_ptr()
+
+
+def test_fp16_weight_storage_keeps_norms_fp32_and_stays_close(tiny_dir: Path) -> None:
+    m32 = Qwen3Model.from_pretrained(tiny_dir, device="cpu", dtype=torch.float32)
+    m16 = Qwen3Model.from_pretrained(
+        tiny_dir, device="cpu", dtype=torch.float32, weight_dtype=torch.float16
+    )
+    lw = m16.w.layers[0]
+    assert lw.q_proj.dtype == lw.down_proj.dtype == m16.w.embed.dtype == torch.float16
+    assert lw.input_norm.dtype == lw.q_norm.dtype == m16.w.final_norm.dtype == torch.float32
+    assert m16.dtype == torch.float32
+    assert m16.w.num_bytes() < 0.6 * m32.w.num_bytes()
+    ids = torch.arange(1, 20)
+    a = m32.forward(ids, m32.new_kv_cache(32), logits_for="all")
+    b = m16.forward(ids, m16.new_kv_cache(32), logits_for="all")
+    assert b.dtype == torch.float32
+    assert float((a - b).abs().max()) < 5e-2  # only the weights' fp16 rounding differs

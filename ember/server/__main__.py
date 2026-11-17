@@ -34,12 +34,18 @@ def main() -> None:
     ap.add_argument("--max-num-batched-tokens", type=int, default=None)
     ap.add_argument("--block-size", type=int, default=16)
     ap.add_argument("--kv-dtype", choices=sorted(KV_DTYPES), default="float16")
+    ap.add_argument(
+        "--weight-dtype", choices=sorted(KV_DTYPES), default="float16",
+        help="storage of the big matrices; compute is always fp32 (W16A32 for float16)",
+    )  # fmt: skip
     ap.add_argument("--num-blocks", type=int, default=None, help="default: fill free VRAM")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
 
     model_dir = args.model_dir.expanduser()
-    model = Qwen3Model.from_pretrained(model_dir, args.device, torch.float32)
+    model = Qwen3Model.from_pretrained(
+        model_dir, args.device, torch.float32, weight_dtype=KV_DTYPES[args.weight_dtype]
+    )
     tok = Tokenizer(model_dir)
     engine: EngineBase
     if args.engine == "static":

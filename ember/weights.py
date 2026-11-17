@@ -65,8 +65,20 @@ def load_weights(
     config: ModelConfig,
     device: torch.device | str,
     dtype: torch.dtype,
+    weight_dtype: torch.dtype | None = None,
 ) -> ModelWeights:
+    """Load a checkpoint. Norm weights (and biases) are stored in `dtype` (the compute dtype);
+    the big matrices (projections, MLP, embedding / lm_head) in `weight_dtype` (default: same).
+    fp16 storage with fp32 compute is W16A32 (ADR-0007): half the memory, ~lossless for bf16
+    checkpoints (EVIDENCE E-12)."""
     model_dir = Path(model_dir)
+    weight_dtype = weight_dtype or dtype
+
+    def is_matrix(name: str) -> bool:
+        return name.endswith(".weight") and (
+            "_proj." in name or "embed_tokens" in name or name == "lm_head.weight"
+        )
+
     tensors: dict[str, torch.Tensor] = {}
     for path in _checkpoint_files(model_dir):
         with safe_open(str(path), framework="pt", device=str(device)) as f:
@@ -77,7 +89,8 @@ def load_weights(
                     continue
                 if name.startswith(("visual.", "mtp.")):
                     continue
-                tensors[name] = f.get_tensor(name).to(dtype)
+                t = f.get_tensor(name)
+                tensors[name] = t.to(weight_dtype if is_matrix(name) else dtype)
 
     def take(name: str) -> torch.Tensor:
         try:

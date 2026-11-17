@@ -18,6 +18,7 @@ from ember.model.layers import (
     batched_causal_attention,
     causal_attention,
     gqa_attention,
+    linear,
     rms_norm,
     swiglu_mlp,
 )
@@ -25,11 +26,18 @@ from ember.weights import LayerWeights, ModelWeights, load_weights
 
 
 class Qwen3Model:
-    def __init__(self, config: ModelConfig, weights: ModelWeights, device: torch.device) -> None:
+    def __init__(
+        self,
+        config: ModelConfig,
+        weights: ModelWeights,
+        device: torch.device,
+        dtype: torch.dtype | None = None,
+    ) -> None:
         self.config = config
         self.w = weights
         self.device = device
-        self.dtype = weights.embed.dtype
+        self.dtype = dtype or weights.final_norm.dtype  # compute dtype (norms are stored in it)
+        self.weight_dtype = weights.embed.dtype
         self.rope = RotaryEmbedding(config.head_dim, config.rope_theta, device)
         self.scaling = config.head_dim**-0.5
 
@@ -39,10 +47,14 @@ class Qwen3Model:
         model_dir: str | Path,
         device: torch.device | str = "cuda",
         dtype: torch.dtype = torch.float32,
+        weight_dtype: torch.dtype | None = None,
     ) -> Qwen3Model:
+        """`dtype` is the compute dtype; `weight_dtype=torch.float16` stores the big matrices in
+        fp16 (W16A32)."""
         device = torch.device(device)
         config = ModelConfig.from_dir(model_dir)
-        return cls(config, load_weights(model_dir, config, device, dtype), device)
+        w = load_weights(model_dir, config, device, dtype, weight_dtype)
+        return cls(config, w, device, dtype)
 
     def new_kv_cache(self, max_len: int) -> ContiguousKVCache:
         c = self.config
@@ -63,9 +75,9 @@ class Qwen3Model:
     ) -> torch.Tensor:
         c = self.config
         t = x.shape[0]
-        q = F.linear(x, lw.q_proj, lw.q_bias).view(t, c.num_heads, c.head_dim)
-        k = F.linear(x, lw.k_proj, lw.k_bias).view(t, c.num_kv_heads, c.head_dim)
-        v = F.linear(x, lw.v_proj, lw.v_bias).view(t, c.num_kv_heads, c.head_dim)
+        q = linear(x, lw.q_proj, lw.q_bias).view(t, c.num_heads, c.head_dim)
+        k = linear(x, lw.k_proj, lw.k_bias).view(t, c.num_kv_heads, c.head_dim)
+        v = linear(x, lw.v_proj, lw.v_bias).view(t, c.num_kv_heads, c.head_dim)
         # Qwen3: per-head RMSNorm on q and k (over head_dim) *before* RoPE.
         q = rms_norm(q, lw.q_norm, c.rms_norm_eps)
         k = rms_norm(k, lw.k_norm, c.rms_norm_eps)
@@ -77,7 +89,7 @@ class Qwen3Model:
         k_all, v_all = kv.read(layer_idx, end)
         k_positions = torch.arange(end, device=x.device)
         out = causal_attention(q, k_all, v_all, positions, k_positions, self.scaling)
-        return F.linear(out.reshape(t, c.num_heads * c.head_dim), lw.o_proj)
+        return linear(out.reshape(t, c.num_heads * c.head_dim), lw.o_proj)
 
     @torch.inference_mode()
     def forward(
@@ -97,7 +109,7 @@ class Qwen3Model:
         positions = torch.arange(start, start + t, device=self.device)
         cos, sin = self.rope.cos_sin(positions, self.dtype)
 
-        h = F.embedding(input_ids, self.w.embed)
+        h = F.embedding(input_ids, self.w.embed).to(self.dtype)
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
@@ -110,7 +122,7 @@ class Qwen3Model:
         if logits_for == "last":
             h = h[-1:]
         h = rms_norm(h, self.w.final_norm, c.rms_norm_eps)
-        return F.linear(h, self.w.lm_head).float()
+        return linear(h, self.w.lm_head).float()
 
     # ---- M2: naive static batching over a padded [B, T] batch -------------------------------
 
@@ -148,14 +160,14 @@ class Qwen3Model:
         )
         cos, sin = self.rope.cos_sin(positions.reshape(-1), self.dtype)
 
-        h = F.embedding(input_ids.reshape(-1), self.w.embed)  # [B*T, hidden]
+        h = F.embedding(input_ids.reshape(-1), self.w.embed).to(self.dtype)  # [B*T, hidden]
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
             n = x.shape[0]
-            q = F.linear(x, lw.q_proj, lw.q_bias).view(n, c.num_heads, c.head_dim)
-            k = F.linear(x, lw.k_proj, lw.k_bias).view(n, c.num_kv_heads, c.head_dim)
-            v = F.linear(x, lw.v_proj, lw.v_bias).view(n, c.num_kv_heads, c.head_dim)
+            q = linear(x, lw.q_proj, lw.q_bias).view(n, c.num_heads, c.head_dim)
+            k = linear(x, lw.k_proj, lw.k_bias).view(n, c.num_kv_heads, c.head_dim)
+            v = linear(x, lw.v_proj, lw.v_bias).view(n, c.num_kv_heads, c.head_dim)
             q = apply_rope(rms_norm(q, lw.q_norm, c.rms_norm_eps), cos, sin)
             k = apply_rope(rms_norm(k, lw.k_norm, c.rms_norm_eps), cos, sin)
             kv.write(i, rows_v, pos_v, k[flat_v], v[flat_v])
@@ -166,7 +178,7 @@ class Qwen3Model:
                 masked,
                 self.scaling,
             )
-            h = residual + F.linear(out.reshape(n, c.num_heads * c.head_dim), lw.o_proj)
+            h = residual + linear(out.reshape(n, c.num_heads * c.head_dim), lw.o_proj)
             residual = h
             x = rms_norm(h, lw.post_attn_norm, c.rms_norm_eps)
             h = residual + swiglu_mlp(x, lw.gate_proj, lw.up_proj, lw.down_proj)
@@ -174,7 +186,7 @@ class Qwen3Model:
 
         last = h.view(b, t, -1)[torch.arange(b, device=self.device), new_lens - 1]
         last = rms_norm(last, self.w.final_norm, c.rms_norm_eps)
-        return F.linear(last, self.w.lm_head).float()
+        return linear(last, self.w.lm_head).float()
 
     # ---- M3: paged KV cache, ragged token batch (ADR-0009) -----------------------------------
 
@@ -201,13 +213,13 @@ class Qwen3Model:
         n = inp.num_tokens
         cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
 
-        h = F.embedding(inp.input_ids, self.w.embed)
+        h = F.embedding(inp.input_ids, self.w.embed).to(self.dtype)
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
-            q = F.linear(x, lw.q_proj, lw.q_bias).view(n, c.num_heads, c.head_dim)
-            k = F.linear(x, lw.k_proj, lw.k_bias).view(n, c.num_kv_heads, c.head_dim)
-            v = F.linear(x, lw.v_proj, lw.v_bias).view(n, c.num_kv_heads, c.head_dim)
+            q = linear(x, lw.q_proj, lw.q_bias).view(n, c.num_heads, c.head_dim)
+            k = linear(x, lw.k_proj, lw.k_bias).view(n, c.num_kv_heads, c.head_dim)
+            v = linear(x, lw.v_proj, lw.v_bias).view(n, c.num_kv_heads, c.head_dim)
             q = apply_rope(rms_norm(q, lw.q_norm, c.rms_norm_eps), cos, sin)
             k = apply_rope(rms_norm(k, lw.k_norm, c.rms_norm_eps), cos, sin)
             kv.k[i].index_copy_(0, inp.slot_mapping, k.to(kv.dtype))
@@ -222,10 +234,10 @@ class Qwen3Model:
                 o = gqa_attention(qpad, k_ctx, v_ctx, g.masked, self.scaling)
                 out[g.token_index] = o[g.row, g.col]
             out = out.reshape(n, c.num_heads * c.head_dim)
-            h = residual + F.linear(out, lw.o_proj)
+            h = residual + linear(out, lw.o_proj)
             residual = h
             x = rms_norm(h, lw.post_attn_norm, c.rms_norm_eps)
             h = residual + swiglu_mlp(x, lw.gate_proj, lw.up_proj, lw.down_proj)
 
         last = rms_norm(h[inp.logits_index], self.w.final_norm, c.rms_norm_eps)
-        return F.linear(last, self.w.lm_head).float()
+        return linear(last, self.w.lm_head).float()

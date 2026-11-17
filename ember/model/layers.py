@@ -100,10 +100,22 @@ def batched_causal_attention(
     return torch.matmul(probs, vh).transpose(1, 2)  # [B, T, H, D]
 
 
+def linear(x: torch.Tensor, w: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
+    """y = x @ w.T (+ bias) in x's dtype. fp16-stored weights with fp32 activations use the
+    W16A32 Triton kernel on CUDA (ADR-0007); on CPU the weight is upcast (tests)."""
+    if w.dtype == x.dtype:
+        return F.linear(x, w, bias)
+    if x.is_cuda and w.dtype == torch.float16 and x.dtype == torch.float32:
+        from ember.kernels.w16a32 import w16a32_linear
+
+        return w16a32_linear(x, w, bias)
+    return F.linear(x, w.to(x.dtype), bias)
+
+
 def swiglu_mlp(
     x: torch.Tensor, gate: torch.Tensor, up: torch.Tensor, down: torch.Tensor
 ) -> torch.Tensor:
-    return F.linear(F.silu(F.linear(x, gate)) * F.linear(x, up), down)
+    return linear(F.silu(linear(x, gate)) * linear(x, up), down)
 
 
 def gqa_attention(
