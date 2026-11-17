@@ -1,6 +1,7 @@
 # ADR-0004: Models — Qwen2.5-0.5B (dev/CI), Llama-3.2-1B (primary), 7B/8B deferred
 
-- Status: Accepted (2026-11-17), pending user confirmation of Llama-3.2 access
+- Status: **Superseded** by [ADR-0005](0005-model-selection-qwen3.5.md) (2026-11-17). The user
+  preferred a current-generation model. This record is kept for the reasoning history.
 
 ## Context
 The spec suggests Llama-3.2-1B or Qwen2.5-1.5B, then 7B/8B. The GPU has 4096 MiB, of which about

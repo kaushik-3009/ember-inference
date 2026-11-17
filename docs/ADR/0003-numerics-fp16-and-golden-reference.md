@@ -3,7 +3,7 @@
 - Status: Accepted (2026-11-17)
 
 ## Context
-Llama-3.2 and Qwen2.5 are trained and shipped in bf16. sm_75 has no native bf16 arithmetic.
+Qwen3.5 is trained and shipped in bf16. sm_75 has no native bf16 arithmetic.
 PyTorch either emulates it slowly or rejects it in some kernels, and Triton's bf16 support on
 sm_75 is limited. The spec requires logits to match HF within a stated tolerance, plus identical
 greedy tokens for at least 50 prompts.
@@ -40,7 +40,9 @@ problem). We need a gate that is strict and honest.
 ## Consequences
 - In an interview this is defensible: "exact in fp32, tolerance plus a tie rule in fp16, and every
   exemption is counted". Overclaiming bitwise fp16 equality would be indefensible.
-- fp32 runs of Llama-3.2-1B (~5 GB) do not fit on the GPU. The fp32 gate for that model runs on
-  CPU. It is slow (minutes) but runs on every change via `gate.sh`.
+- fp32 runs of Qwen3.5-0.8B (~3.5 GB) do not fit on the 4 GB GPU next to the CUDA context. The
+  fp32 gate runs on CPU. It is slow (minutes) but runs on every change via `gate.sh`.
+- The DeltaNet recurrent state stays fp32 in every mode, as the checkpoint's `mamba_ssm_dtype`
+  specifies.
 - If fp16 overflow appears (Qwen models are known for large activations), the fallback is an fp32
   residual stream, recorded as an amendment to this ADR.
