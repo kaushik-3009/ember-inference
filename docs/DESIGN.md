@@ -360,9 +360,12 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   cancellation, max-concurrency + 429, `/metrics` skeleton, load generator, first vLLM and
   llama.cpp baseline runs (or documented blockers).
   *Exit:* integration tests green; baseline numbers in EVIDENCE.md.
-- [ ] **M3 — Paged KV cache + continuous batching.** Block allocator, block tables, slot mapping,
+- [x] **M3 — Paged KV cache + continuous batching.** Block allocator, block tables, slot mapping,
   iteration-level scheduler (FCFS), recompute preemption. PyTorch-reference paged attention first.
   *Exit:* I1–I10 tests green; fragmentation and max-concurrency vs naive reported.
+  *Done 2026-11-17:* E-9 (golden via the paged engine), E-10 (serving + capacity). Found: TPOT
+  regression from prefill sharing steps with decode (→ M5 chunked prefill), and long prompts are
+  KV-capacity-bound on 4 GB.
 - [ ] **M3.5 — Qwen3.5-0.8B hybrid support** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)).
   **W16A32 Triton GEMM** (fp16-stored weights, fp32 FMA; ADR-0007; a prerequisite, because fp32
   Qwen3.5 weights do not fit), text-only weight loading (skip vision/MTP), attention output gate, partial interleaved mRoPE

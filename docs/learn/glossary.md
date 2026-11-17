@@ -5,14 +5,17 @@ what we chose, consequences. Lives in `docs/ADR/`.
 
 **Attention.** The layer part that lets each token read information from earlier tokens.
 
+**Batch.** A group of requests processed together in one forward pass.
+
 **bf16 / fp16 / fp32.** Number formats. fp32 = 32-bit float (precise, 4 bytes). fp16 and bf16 =
 16-bit floats (2 bytes). bf16 has fp32's range but less precision; fp16 has more precision but
 a smaller range. Our GPU has no native bf16 math.
 
-**Batch.** A group of requests processed together in one forward pass.
-
 **Block (KV block).** A fixed-size chunk of KV cache (e.g. 16 tokens' worth) handed out by the
 paged allocator.
+
+**Block table.** The list of KV block numbers a sequence owns, in order. Token *t* lives in block
+`table[t // 16]` at offset `t % 16`.
 
 **cuBLAS.** NVIDIA's library of matrix-multiply routines. PyTorch calls it for `x @ W`.
 
@@ -26,6 +29,9 @@ cutting the CPU-side launch overhead.
 **EOS (end of sequence).** A special token meaning "I'm done".
 
 **Forward pass.** Running inputs through every layer of the model once.
+
+**Fragmentation (internal).** Memory handed out but unused, e.g. the empty end of a sequence's last
+KV block (at most 15 slots with 16-token blocks).
 
 **GEMM / GEMV.** General matrix-matrix / matrix-vector multiply. Decode with batch 1 is GEMV-like.
 
@@ -45,11 +51,11 @@ tests use it.
 
 **KV cache.** Stored keys and values of past tokens so attention doesn't recompute them.
 
-**Logits.** The raw scores for every vocabulary token at a position. Softmax turns them into
-probabilities.
-
 **lm_head.** The final matrix mapping a hidden vector to logits. In Qwen3 it shares weights
 with the embedding ("tied").
+
+**Logits.** The raw scores for every vocabulary token at a position. Softmax turns them into
+probabilities.
 
 **Memory-bound / compute-bound.** Whether a kernel's speed is limited by moving bytes or by doing math.
 
@@ -57,16 +63,26 @@ with the embedding ("tied").
 
 **p50 / p99.** Median / 99th percentile of a latency distribution.
 
+**Preemption (recompute).** When the KV pool is full, pause a running sequence, free its blocks, and
+later re-prefill its prompt plus what it already generated. The alternative, *swap*, copies blocks
+to CPU memory instead.
+
 **Prefill.** Processing the whole prompt in one forward pass.
+
+**Profiling run.** At startup, running the worst-case step once and measuring its peak memory, to
+know how much is left for the KV pool.
 
 **QK-norm.** Qwen3 normalizes each attention head's query and key vectors before RoPE.
 
+**Ragged batch.** A batch whose sequences contribute different numbers of tokens (a 500-token prompt
+and twenty 1-token decodes), flattened without padding.
+
 **RMSNorm.** A normalization: divide a vector by its root-mean-square, then scale.
+
+**Roofline.** A model of performance: time ≈ max(bytes ÷ bandwidth, FLOPs ÷ compute rate).
 
 **RoPE (rotary position embedding).** Encodes a token's position by rotating its query/key vectors by
 an angle that depends on the position.
-
-**Roofline.** A model of performance: time ≈ max(bytes ÷ bandwidth, FLOPs ÷ compute rate).
 
 **Safetensors.** A simple, safe file format for model weights.
 
@@ -76,6 +92,9 @@ top-k (keep the k best), top-p (keep the smallest set with probability ≥ p).
 **Scheduler.** Decides which requests run in the next step.
 
 **SLO (service-level objective).** A latency target, e.g. "p99 TTFT ≤ 2 s".
+
+**Slot / slot mapping.** A slot is one token's place in the KV pool: `block_id * 16 + offset`. The
+slot mapping tells the model where to write each new token's K/V.
 
 **SSE (server-sent events).** The streaming format OpenAI-style APIs use: `data: {...}` lines.
 
@@ -87,8 +106,9 @@ matters a lot (chapter 01).
 
 **Throttling.** The GPU lowering its clock speed (here, often because it's idle waiting on the CPU).
 
-**TTFT / TPOT / ITL.** Time to first token / time per output token / inter-token latency.
-
 **Triton.** A Python-like language for writing GPU kernels. We use it for custom kernels.
 
+**TTFT / TPOT / ITL.** Time to first token / time per output token / inter-token latency.
+
 **WSL2.** Windows Subsystem for Linux: a Linux virtual machine on Windows, where Ember runs.
+

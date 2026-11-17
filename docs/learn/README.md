@@ -9,6 +9,7 @@ to know anything about inference engines to start; each chapter builds on the pr
 | [01 — M0: Foundations](01-m0-foundations.md) | Setting up the toolchain, measuring the GPU, and the surprise that changed our precision plan |
 | [02 — M1: A correct forward pass](02-m1-forward-pass.md) | Building the model from scratch and proving it matches Hugging Face exactly |
 | [03 — M2: Serving](03-m2-serving.md) | Batching, sampling, the HTTP API, and the first race against vLLM and llama.cpp |
+| [04 — M3: Paged KV cache and continuous batching](04-m3-paged-kv-continuous-batching.md) | Memory pages for the KV cache, a scheduler that lets requests join every step, preemption, and why long prompts didn't get faster |
 | [Glossary](glossary.md) | Every term in one place |
 | [Interview stories](../STORIES.md) | The problems we hit and how we solved them, written to retell in an interview |
 

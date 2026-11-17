@@ -260,6 +260,94 @@ Common to E-1 through E-4:
   (no compile or install running), unlike an earlier discarded run. The SLO is an engineering
   choice for this report, not a standard.
 
+### E-9: Paged KV + continuous batching reproduces the golden tokens — fp32 KV 50/50 exact (also under preemption); fp16 KV 49/50 with 1 tie exemption
+- Date: 2026-11-17. Commit: `49380ed` (engine code identical to `db27182`). GPU, driver and OS as E-1.
+- Command: `pytest tests/golden/test_paged_engine.py -q -s`
+- Config: Qwen3-0.6B, fp32 weights and compute; ContinuousBatchEngine with `max_model_len=512`,
+  `max_num_seqs=16`, `max_num_batched_tokens=1024`, block size 16. All 50 golden prompts are
+  submitted at once, greedy, `ignore_eos`, `max_tokens` = fixture length (32).
+- Input: the 50 frozen HF fixtures from E-5.
+- Raw result (printed by the test):
+  - fp32 KV, pool sized from VRAM: `fp32 KV: 50/50 exact, 0 preemptions`
+  - fp32 KV, pool forced to 40 blocks: `fp32 KV: 50/50 exact, 7 preemptions`
+  - fp16 KV: `fp16 KV: 49/50 exact`; exempt: `prompt 6: diff at step 0, HF top-2 margin 0.0004`.
+    That is inside the ADR-0003 tie rule (margin < 0.05). The budget is frozen at 2 in
+    `tests/golden/tolerances.toml`.
+- Limitations:
+  - "Exact under preemption" was measured on one workload with 7 preemptions; it is not
+    guaranteed. A recompute prefill uses different GEMM shapes than step-by-step decode, and
+    that can flip a near-tie. The test prints the reference margin if it ever does.
+  - Only 32 generated tokens per prompt.
+
+### E-10: M3 serving — continuous batching cuts chat p99 TTFT from 25 s to 0.52 s at 0.25 req/s and doubles offline throughput; no gain on long prompts (KV-capacity-bound); TPOT got worse
+- Date: 2026-11-17. Engine code: `db27182`. The result JSONs after the first one show
+  `git_dirty: true`; the only tracked change during the runs was `docs/STORIES.md` (prose).
+  GPU, driver and OS as E-1. Machine otherwise idle (only file writes in an editor).
+- Command: `ENGINES=ember scripts/bench_compare.sh m3`, then
+  `EMBER_ARGS="--kv-dtype float32" ENGINES=ember scripts/bench_compare.sh m3-kv32`.
+- Config: fp32 weights/compute; `--max-model-len 1024`, `max_num_seqs=32`,
+  `max_num_batched_tokens=1024`, block size 16. KV pool sized at startup by a profiling run
+  (worst-case prefill + full decode batch + sampling), whose measured peak was 252 MiB
+  (277 MiB reserved with 10% margin):
+  - fp16 KV: **143 blocks = 2,288 tokens (250 MiB)**;
+  - fp32 KV: 71 blocks = 1,136 tokens (248 MiB).
+- Input: identical to E-8 (same seeds, 32 requests per run, chat and long workloads, offline +
+  Poisson 0.25/0.5/1/2 req/s, temperature 0, `ignore_eos`). 640/640 requests succeeded, 0 errors,
+  0 HTTP 429.
+- Raw: `bench/results/loadgen_ember-m3{,-kv32}_*.json`, server metric traces
+  `bench/results/metrics_ember-m3{,-kv32}_*.tsv` (running / waiting / KV usage / cumulative
+  preemptions every 0.5 s), capacity accounting `bench/results/capacity_m3_{chat,long}.json`.
+- Result, fp16 KV (the default), M2 from E-8 for comparison. Client-side, ms; tok/s over the run's
+  wall time; "running" = mean running sequences in the server trace; preemptions within the run:
+
+  | Workload @ rate | M2 TTFT p50 / p99 | **M3 TTFT p50 / p99** | M2 TPOT p50 / p99 | **M3 TPOT p50 / p99** | M2 → M3 tok/s | M3 running / preemptions |
+  |---|---|---|---|---|---|---|
+  | chat offline | 40,261 / 98,384 | 14,408 / 37,034 | 52.6 / 65.3 | 77.2 / 128.8 | 47.0 → **89.8** | 5.7 / 10 |
+  | chat @0.25 | 4,762 / 25,141 | **173 / 523** | 50.7 / 79.2 | 67.7 / 107.0 | 35.6 → 41.0 | 2.9 / 0 |
+  | chat @0.5 | 24,770 / 62,109 | **202 / 519** | 58.4 / 103.9 | 85.4 / 96.1 | 38.4 → 72.8 | 5.0 / 1 |
+  | chat @1 | 37,302 / 82,958 | 2,341 / 20,542 | 62.1 / 76.6 | 99.2 / 145.6 | 39.1 → 70.0 | 5.3 / 11 |
+  | chat @2 | 45,839 / 95,985 | 13,167 / 34,932 | 62.8 / 70.0 | 105.7 / 259.4 | 39.3 → 70.5 | 5.7 / 16 |
+  | long offline | 34,264 / 70,333 | 33,028 / 64,567 | 59.4 / 73.5 | 117.7 / 147.6 | 27.7 → 28.8 | 3.3 / 7 |
+  | long @0.25 | 2,322 / 7,430 | 588 / 7,063 | 57.3 / 62.3 | 134.6 / 161.5 | 18.2 → 17.2 | 2.3 / 4 |
+  | long @0.5 | 9,564 / 17,545 | 8,460 / 22,828 | 55.5 / 63.2 | 138.3 / 172.9 | 28.6 → 25.0 | 3.3 / 8 |
+  | long @1 | 24,502 / 52,230 | 27,900 / 52,977 | 66.8 / 76.5 | 151.6 / 205.4 | 25.1 → 23.5 | 3.3 / 7 |
+  | long @2 | 30,303 / 58,088 | 29,585 / 59,454 | 57.2 / 71.3 | 134.4 / 183.6 | 27.6 → 25.7 | 3.3 / 7 |
+
+- **SLO** (E-8 definition: p99 TTFT ≤ 2 s and p99 TPOT ≤ 100 ms):
+  - chat: **0.5 req/s passes** (519 ms / 96.1 ms). 0.25 req/s narrowly *fails* on TPOT p99
+    (107.0 ms), so the result is not monotone in rate; treat the margin as noise-level. M2 passed
+    none. llama.cpp (E-8) passes 0.5.
+  - long: none (0.25 req/s: p99 TTFT 7.1 s), the same as M2.
+- **fp32 KV** (half the pool, 1,136 tokens): worse than fp16 KV everywhere on chat, e.g. offline
+  29.9 tok/s, TTFT p99 at 0.25 req/s 44.8 s, 15–23 preemptions per run. In an isolated microbench
+  (same commit, same GPU) a decode step costs the same with fp16 and fp32 KV (8 rows at context
+  400: 59.8 vs 56.9 ms), so the difference comes from capacity (more preemption and queueing),
+  not from the dtype.
+- **Capacity accounting** (`bench/capacity.py`, arithmetic over the benchmark's real request
+  lengths, 250 MiB of KV):
+  - chat: the M2 slab reserves 477 slots per request (prompt + max_tokens padded to the batch
+    maximum, batches of 8). Paged uses 317.5 at completion and 241.6 averaged over the request's
+    life. That is **2.0× less** reserved KV per request; internal fragmentation is **2.7%**.
+    Sequences that fit in 250 MiB: 2 (M2 slab, fp32) → 9 (paged, time-averaged, fp16).
+    Measured peak concurrently running: **13** (offline chat; M2's cap was 8).
+  - long: 625.5 → 559.5 slots (1.1×); fragmentation 1.4%. Only ~4 long sequences fit at once
+    in the pool (peak running 4 in every long run), so the scheduler cannot help much here.
+- Limitations and observations:
+  - **Ember still loses to llama.cpp** on latency (E-8: offline chat 116 tok/s, TTFT p99 at
+    0.25 req/s 330 ms, long TTFT p50 ≈ 100 ms).
+  - **TPOT got worse** (chat @0.25: p50 50.7 → 67.7 ms; long: 55–67 → 134–152 ms). Two causes
+    consistent with the data, neither profiled yet:
+    - more rows per decode step (the step is host-bound, E-6, and every row adds attention
+      gather work);
+    - a prefill shares its step with the running decodes, so every decoding sequence waits for
+      it (an isolated 600-token prefill takes 380 ms). Chunked prefill (M5) and CUDA graphs
+      plus a paged-attention kernel (M4) target these.
+  - With `ignore_eos` and `max_tokens` = actual output length, the M2 slab wastes nothing on
+    early stops. With real EOS behaviour, paging gains more than measured here.
+  - nvidia-smi reported the idle-throttle reason in 20–95% of clock samples (most in the fp32 KV
+    runs). That suggests GPU idle time inside steps (host overhead), but it has not been profiled.
+  - Single run per configuration; no repeat variance.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -267,3 +355,5 @@ Common to E-1 through E-4:
 | 7B/8B golden tests + serving benchmark | ≥16 GB GPU | `scripts/accept.sh --model <8B>` (M7) | PENDING |
 | vLLM fp32 on this GPU (precision-matched to Ember M1–M3) | time only | `VLLM_DTYPE=float32 ENGINES=vllm scripts/bench_compare.sh m2-fp32` (KV size may need lowering) | PENDING |
 | Profiles explaining vLLM's ~200 ms TPOT and llama.cpp's prefill rate | Nsight / torch profiler | — | PENDING |
+| Profile of the M3 TPOT regression (decode rows vs prefill-in-step) and of the idle-throttle samples | torch profiler | — | PENDING |
+| Repeat runs of E-10 for variance (the 0.25 vs 0.5 req/s SLO inversion) | time only | `ENGINES=ember scripts/bench_compare.sh m3-rep` | PENDING |

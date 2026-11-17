@@ -17,14 +17,14 @@ kernels) serving Qwen3-0.6B and Qwen3.5-0.8B on a single NVIDIA GPU.
 | M0 | Toolchain, gate, GPU peaks | done | [01](docs/learn/01-m0-foundations.md) | E-1–E-4 |
 | M1 | Correct Qwen3 forward pass + golden tests | done | [02](docs/learn/02-m1-forward-pass.md) | E-5, E-6 |
 | M2 | Static batching, sampler, HTTP API, first baselines | done | [03](docs/learn/03-m2-serving.md) | E-7, E-8 |
-| M3 | Paged KV cache + continuous batching | in progress | | |
+| M3 | Paged KV cache + continuous batching | done | [04](docs/learn/04-m3-paged-kv-continuous-batching.md) | E-9, E-10 |
 | M3.5 | Qwen3.5 hybrid model + W16A32 Triton GEMM | | | |
 | M4 | Triton kernels + CUDA graphs | | | |
 | M5 | Prefix caching, chunked prefill, policies | | | |
 | M6 | Speculative decoding + quantization | | | |
 | M7 | Full benchmark report | | | |
 
-Status: M0–M2 done; M3 in progress. Ember currently loses to llama.cpp and vLLM on latency (EVIDENCE E-8) — see the learning guide for why.
+Status: M0–M3 done; next M3.5. Continuous batching cut chat p99 TTFT at 0.25 req/s from 25 s to 0.52 s (EVIDENCE E-10), but Ember still trails llama.cpp, and per-token latency rose. The learning guide explains why.
 
 ## Dev setup (WSL2 / Linux)
 

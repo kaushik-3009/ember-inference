@@ -125,3 +125,85 @@ interviewer is likely to ask, plus short answers.
   - Kept a reference to the iterator, and the server behaved exactly as designed.
   - The lesson is worth saying: when a test fails, the bug can be in the test. Prove which side
     is wrong before changing production code.
+
+## S7. The memory formula that didn't fit: measure the worst case instead
+
+- **Situation.** M3 allocates the paged KV pool once at startup: free VRAM, minus headroom,
+  minus the temporary memory of the worst possible step. On a 4 GB GPU with 2.4 GB of fp32
+  weights, about 530 MiB is left.
+- **Task.** Size the pool as large as possible without ever running out of memory mid-request.
+- **Action.**
+  - First version: an analytic worst-case formula (projections, MLP, a full-length prefill's
+    attention scores, the K/V gather, sampling). It said ~620 MiB, more than the whole
+    budget, so the server refused to start.
+  - Replaced it with a **profiling run**, as vLLM does. At startup, run the two worst-case
+    steps (the longest prefill, and a full decode batch at maximum context with non-greedy
+    sampling) on a scratch pool, read `torch.cuda.max_memory_allocated`, and add 10%.
+- **Result.**
+  - Measured peak: 252 MiB. The pool got 143 blocks = 2,288 tokens of fp16 KV.
+  - The server starts, and the reservation is *measured*, so it is both safer and smaller
+    than the guess.
+- **Follow-ups.**
+  - *What if a real step exceeds the profile?* The profile runs the true worst cases that
+    the limits allow: `max_num_batched_tokens` caps step size, and a row × context cap bounds
+    decode groups. The 384 MiB headroom covers allocator fragmentation.
+  - *Why not allocate KV per request?* Then a traffic spike could OOM halfway through a
+    response. A fixed pool turns "out of memory" into "wait or preempt".
+
+## S8. Proving a scheduler correct before it touches a GPU
+
+- **Situation.** Continuous batching with preemption has many moving parts: block tables,
+  slot indices, requests joining and leaving every step, sequences being evicted and recomputed.
+  Bugs here usually show up as *slightly wrong text*, not crashes.
+- **Task.** Make wrong indexing or wrong bookkeeping impossible to miss.
+- **Action.**
+  - **Scheduler with no model.** A pure-Python simulation drives random workloads (Hypothesis:
+    arrival times, lengths, pool sizes, caps). After every step it checks that no block is
+    owned twice or leaked, budgets hold, admission is FCFS, every chunk resumes exactly where
+    the cache ends, and every request finishes with exactly the right tokens.
+  - **Scrambled block tables.** The paged-forward test hands out blocks in shuffled order, so
+    an off-by-one in `block * size + offset` changes the logits instead of hiding behind
+    contiguous allocation.
+  - **Forced preemption.** Engine and golden tests rerun with a pool too small for the load,
+    and assert that preemption actually happened.
+- **Result.**
+  - On real weights, all 50 golden prompts at once: fp32 KV 50/50 exact, and still 50/50 with
+    7 preemptions and recomputes. With fp16 KV storage, 49/50; the one divergence sits where
+    the reference's top-2 logits differ by 0.0004, which is counted against a frozen budget.
+- **Follow-ups.**
+  - *Why can recompute change output at all?* A full prefill multiplies `[T, hidden]` matrices
+    while step-by-step decode multiplies `[1, hidden]` ones. cuBLAS may choose different
+    summation orders, and that can flip a near-tie. It didn't here, but the test reports the
+    margin if it ever does.
+
+## S9. Continuous batching: a big win, a non-win, and a regression, all reported
+
+- **Situation.** M3 replaced static batching with paged KV and continuous batching, the
+  vLLM-style design. The expectation was "everything gets faster".
+- **Task.** Measure it against M2 on the exact E-8 workloads, and report what really changed.
+- **Action.**
+  - Re-ran all 20 workload × rate combinations, and sampled the server's own metrics every
+    0.5 s (running sequences, KV usage, preemptions).
+  - Ran a second pass with fp32 KV, to separate the effect of the scheduler from the effect of
+    KV capacity.
+  - Wrote a capacity calculator over the benchmark's real request lengths, for the "memory per
+    request" claim.
+  - Caught my own reporting bug before it reached the evidence: the server's preemption
+    counter is cumulative, so the per-run numbers first printed were wrong. Fixed the script to
+    report deltas.
+- **Result (E-10).**
+  - **Win:** chat p99 TTFT at 0.25 req/s went from 25.1 s to 0.52 s. Offline throughput rose
+    1.9× (47 → 90 tok/s). Chat now meets the SLO at 0.5 req/s, like llama.cpp. Each request
+    reserves 2.0× less KV.
+  - **Non-win:** long prompts. Only ~4 fit in the 2,288-token pool, so the bottleneck is memory,
+    not scheduling.
+  - **Regression:** TPOT rose (chat p50 51 → 68 ms). New prompts are prefilled in the same step
+    as everyone's decode token, so decoders stall behind a 380 ms prefill. The textbook fix is
+    chunked prefill, already planned for M5.
+  - **fp32 vs fp16 KV:** a microbenchmark showed equal step cost, so fp32 KV's poor serving
+    numbers come purely from having half the capacity.
+- **Follow-ups.**
+  - *Why not tune until every number improves?* Each number tests a hypothesis. Hiding the
+    regression would hide the reason chunked prefill exists.
+  - *What would you profile first?* The decode step with prefill vs without, and the
+    nvidia-smi idle-throttle samples. Both are listed as PENDING in EVIDENCE.md.
