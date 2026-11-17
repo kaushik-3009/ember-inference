@@ -45,7 +45,9 @@ def main() -> None:
                 inexact += int(bad.sum())
                 overflow += int((x.abs() > FP16_MAX).sum())
                 if bad.any():
-                    worst = max(worst, float(x[bad & (x.abs() <= FP16_MAX)].abs().max(initial=0)))
+                    finite_bad = x[bad & (x.abs() <= FP16_MAX)]
+                    if finite_bad.numel():
+                        worst = max(worst, float(finite_bad.abs().max()))
     res = {
         "model_dir": str(model_dir),
         "checkpoint_dtypes": sorted(dtypes),
