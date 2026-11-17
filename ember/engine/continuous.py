@@ -20,9 +20,9 @@ import torch
 from ember.engine.base import EngineBase, Seq, log
 from ember.engine.scheduler import SchedSeq, Scheduler, StepPlan, blocks_for
 from ember.kv.allocator import BlockAllocator
-from ember.kv.paged import PagedKVCache, build_step_inputs
+from ember.kv.paged import PagedKVCache, SeqChunk, build_step_inputs
 from ember.model.qwen3 import Qwen3Model
-from ember.sampling import sample
+from ember.sampling import SamplerState, SamplingParams, sample
 from ember.tokenizer import Tokenizer
 
 
@@ -44,15 +44,17 @@ class ContinuousBatchEngine(EngineBase):
         c = model.config
         self.block_size = block_size
         self.max_num_seqs = max_num_seqs
-        self.max_num_batched_tokens = max_num_batched_tokens or max(max_model_len, 2048)
+        self.max_num_batched_tokens = max_num_batched_tokens or max_model_len
         self.max_group_row_tokens = max(max_group_row_tokens, max_model_len)
         self.kv_dtype = kv_dtype or model.dtype
         self.block_bytes = PagedKVCache.bytes_per_block(
             c.num_layers, block_size, c.num_kv_heads, c.head_dim, self.kv_dtype
         )
+        self.activation_reserved = 0
         if num_blocks is None:
             budget = memory_budget_bytes or self._default_budget()
-            num_blocks = (budget - self.activation_bytes()) // self.block_bytes
+            self.activation_reserved = self.profile_activation_bytes()
+            num_blocks = (budget - self.activation_reserved) // self.block_bytes
         min_blocks = blocks_for(max_model_len, block_size) + 1
         if num_blocks < min_blocks:
             raise ValueError(
@@ -67,9 +69,10 @@ class ContinuousBatchEngine(EngineBase):
         )
         self.debug_checks = False  # tests turn this on: scheduler invariants after every step
         log.info(
-            "paged KV: %d blocks x %d tokens (%s) = %.0f MiB, %d tokens",
+            "paged KV: %d blocks x %d tokens (%s) = %.0f MiB, %d tokens; activations reserved"
+            " %.0f MiB",
             self.num_blocks, block_size, self.kv_dtype, self.kv.num_bytes() / 2**20,
-            self.num_blocks * block_size,
+            self.num_blocks * block_size, self.activation_reserved / 2**20,
         )  # fmt: skip
 
     # ---- memory -------------------------------------------------------------------------------
@@ -80,8 +83,43 @@ class ContinuousBatchEngine(EngineBase):
             return max(int(free) - 384 * 2**20, 0)
         return 1 << 30
 
+    def profile_activation_bytes(self) -> int:
+        """Measure (CUDA) the peak transient memory of the worst-case steps, like vLLM's profile
+        run: one longest prefill (also the most tokens per step) and a full decode batch at
+        max context, plus non-greedy sampling for every running sequence. +10% margin.
+        On CPU, falls back to the analytic estimate."""
+        dev = self.model.device
+        if dev.type != "cuda":
+            return self.activation_bytes()
+        bs = self.block_size
+        nb = blocks_for(self.max_model_len, bs)
+        scratch = self.model.new_paged_kv_cache(nb, bs, self.kv_dtype)
+        table = list(range(nb))  # every row may share it: profiling reads/writes garbage
+        plen = min(self.max_model_len, self.max_num_batched_tokens)
+        steps = [
+            [SeqChunk([0] * plen, 0, table)],
+            [SeqChunk([0], self.max_model_len - 1, table)] * self.max_num_seqs,
+        ]
+        torch.cuda.synchronize(dev)
+        base = torch.cuda.memory_allocated(dev)
+        torch.cuda.reset_peak_memory_stats(dev)
+        for chunks in steps:
+            inp = build_step_inputs(chunks, bs, dev, self.max_group_row_tokens)
+            logits = self.model.forward_paged(inp, scratch)
+            sp = SamplingParams(temperature=1.0, top_p=0.9, top_k=50)
+            states = [SamplerState.create(sp, dev) for _ in range(logits.shape[0])]
+            sample(logits, states, [[0]] * logits.shape[0])
+            del inp, logits
+        torch.cuda.synchronize(dev)
+        peak = torch.cuda.max_memory_allocated(dev) - base
+        del scratch
+        torch.cuda.empty_cache()
+        log.info("profiled activation peak: %.0f MiB", peak / 2**20)
+        return int(peak * 1.1)
+
     def activation_bytes(self) -> int:
-        """Worst-case transient memory of one step (fp32 compute), excluding the KV pool."""
+        """Analytic worst-case transient memory of one step (fp32 compute), excluding the KV
+        pool. Used only where profiling is impossible (CPU); deliberately pessimistic."""
         c = self.model.config
         it = self.model.dtype.itemsize
         n = self.max_num_batched_tokens

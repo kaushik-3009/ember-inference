@@ -5,7 +5,10 @@
 #   engine: ember | vllm | llamacpp
 #   rates default to: inf 0.5 1 2 (req/s; inf = offline, all requests at t=0)
 # Env: EMBER_MODELS (default ~/models), NUM_REQUESTS (default 32), WORKLOADS (default "chat long"),
-#      PORT (default 8011), plus engine-specific: VLLM_DTYPE (default float16), VLLM_VENV.
+#      PORT (default 8011), plus engine-specific: EMBER_ARGS (e.g. "--engine static",
+#      "--kv-dtype float32"), VLLM_DTYPE (default float16), VLLM_VENV.
+# For Ember, /metrics is sampled every 0.5 s during each run into bench/results/metrics_*.tsv
+# (time, running, waiting, kv usage, preemptions).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 engine="$1"; label="$2"; shift 2
@@ -19,7 +22,7 @@ log="/tmp/bench_server_${label}.log"
 case "$engine" in
   ember)
     "$PY" -m ember.server --model-dir "$MODELS/qwen3-0.6b" --served-model-name qwen3-0.6b \
-      --port "$PORT" --max-batch-size 8 --max-model-len 1024 >"$log" 2>&1 &
+      --port "$PORT" --max-batch-size 8 --max-model-len 1024 ${EMBER_ARGS:-} >"$log" 2>&1 &
     ;;
   vllm)
     VLLM_VENV="${VLLM_VENV:-$HOME/.venvs/vllm}"
@@ -49,9 +52,28 @@ for _ in $(seq 1 600); do
 done
 curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "server not healthy"; tail -n 30 "$log"; exit 1; }
 
+sample_metrics() {  # Ember only: running / waiting / kv usage / preemptions every 0.5 s
+  printf 't\trunning\twaiting\tkv_usage\tpreemptions\n'
+  while true; do
+    curl -sf "http://127.0.0.1:$PORT/metrics" | awk -v t="$(date +%s.%N)" '
+      /^ember_num_requests_running /{r=$2} /^ember_num_requests_waiting /{w=$2}
+      /^ember_kv_cache_usage_ratio /{k=$2} /^ember_num_preemptions_total /{p=$2}
+      END{printf "%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p}'
+    sleep 0.5
+  done
+}
+
 for wl in ${WORKLOADS:-chat long}; do
   for rate in "${rates[@]}"; do
+    sampler=""
+    tsv="bench/results/metrics_${label}_${wl}_r${rate}.tsv"
+    if [[ "$engine" == ember ]]; then sample_metrics >"$tsv" & sampler=$!; fi
     "$PY" -m bench.loadgen --url "http://127.0.0.1:$PORT" --workload "$wl" --num-requests "$N" \
       --rate "$rate" --label "${label}_${wl}_r${rate}" 2>&1 | grep -v "^raw:"
+    if [[ -n "$sampler" ]]; then
+      kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
+      awk -F'\t' 'NR>1 && $2!=""{if($2>mr)mr=$2; if($4>mk)mk=$4; p=$5}
+        END{printf "server: peak running %d, peak kv usage %.2f, preemptions %d\n", mr, mk, p}' "$tsv"
+    fi
   done
 done
