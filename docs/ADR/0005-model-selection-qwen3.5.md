@@ -1,6 +1,8 @@
 # ADR-0005: Primary model is Qwen3.5-0.8B (hybrid Gated DeltaNet + attention); supersedes ADR-0004
 
-- Status: Accepted (2026-11-17)
+- Status: Accepted (2026-11-17). **Ordering amended by
+  [ADR-0006](0006-staged-models-qwen3-then-qwen3.5.md)**: Qwen3-0.6B comes first (M1–M3), and
+  Qwen3.5-0.8B is added in M3.5. The rest of this analysis stands.
 - Supersedes: [ADR-0004](0004-model-selection.md)
 
 ## Context

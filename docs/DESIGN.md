@@ -36,13 +36,18 @@ and custom kernels. The engine must:
 Consequences, each recorded as an ADR:
 
 - **Precision is fp16, not bf16** ([ADR-0003](ADR/0003-numerics-fp16-and-golden-reference.md)).
-  Qwen3.5 ships bf16 weights. We cast to fp16 and check for overflow during the golden tests.
-- **Primary model: Qwen3.5-0.8B** (Feb 2026, Apache-2.0, text path only; ~1.5 GB fp16 text
-  weights). It is a **hybrid** model: 18 Gated DeltaNet (linear-attention) layers and 6 gated
-  full-attention layers. Each sequence therefore has a paged KV cache (12 KiB/token) *and* a
-  fixed ~19.5 MB recurrent state. **Bigger target: Qwen3.5-2B in INT8** (~2.3 GB) in M6. It is
-  also the speculative-decoding target, drafted by 0.8B or the MTP head
-  ([ADR-0005](ADR/0005-model-selection-qwen3.5.md), which supersedes ADR-0004).
+  Qwen3 and Qwen3.5 ship bf16 weights. We cast to fp16 and check for overflow during the golden
+  tests.
+- **Two models, staged** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)):
+  - **Qwen3-0.6B** (Apr 2025, dense GQA + QK-norm, ~1.19 GB fp16, 112 KiB KV/token) is the
+    model for **M1–M3**. It stays as the pure-transformer control afterwards.
+  - **Qwen3.5-0.8B** (Feb 2026, text path, ~1.5 GB fp16) is added in **M3.5** and becomes the
+    headline model. It is a **hybrid** model: 18 Gated DeltaNet (linear-attention) layers and
+    6 gated full-attention layers. Each sequence therefore has a paged KV cache
+    (12 KiB/token) *and* a fixed ~19.5 MB recurrent state
+    ([ADR-0005](ADR/0005-model-selection-qwen3.5.md)).
+  - **Bigger target: Qwen3.5-2B in INT8** (~2.3 GB) in M6. It is also the speculative-decoding
+    target, drafted by 0.8B or the MTP head.
 - **7B/8B-class models do not fit on this GPU at any precision we support.** The engine and
   harness stay hardware-agnostic. Every such run is marked **PENDING (needs ≥16 GB GPU)** in
   EVIDENCE.md and is reproducible with one command on rented hardware.
@@ -56,7 +61,13 @@ Consequences, each recorded as an ADR:
 
 ### 1.2 Derived performance ceilings (computed, not measured)
 
-Qwen3.5-0.8B fp16, decode. The text weights are estimated at ~0.76 B params ≈ 1.52 GB, which is
+**Qwen3-0.6B fp16, decode.** ≈596 M params in memory once the embedding is tied: 1.19 GB read
+per step. Batch 1: `1.19 GB / 192 GB/s ≈ 6.2 ms → ≈ 160 tok/s upper bound`. KV reads add
+112 KiB × context length per sequence per step. At 2k context that is 224 MB per sequence, so
+**at long contexts, KV traffic rather than weights dominates decode**. Paged attention
+efficiency matters most here.
+
+**Qwen3.5-0.8B fp16, decode.** The text weights are estimated at ~0.76 B params ≈ 1.52 GB, which is
 873 M total minus roughly 95 M of vision tower and 20 M of MTP layer. The exact count will be
 taken from the checkpoint in M1. Each step streams all weights once, and the tied 248k × 1024
 embedding is read once by `lm_head`. Each sequence also reads and writes its fp32 DeltaNet state:
@@ -78,7 +89,7 @@ These are targets for sanity-checking measurements. They are not results.
 **Non-goals:**
 - Multi-GPU, tensor or pipeline parallelism, and multi-node serving.
 - Training, fine-tuning and LoRA serving.
-- Architectures beyond the Qwen3.5 hybrid family; vision/video inputs (the vision tower is not loaded); MoE variants.
+- Architectures beyond Qwen3 dense and the Qwen3.5 hybrid family; vision/video inputs (the vision tower is not loaded); MoE variants.
 - Beam search, guided/JSON decoding, logprobs beyond top-1 (they can come later and are not scored).
 - Production auth, TLS, multi-replica routing and persistence of KV across process restarts.
 - Running on non-NVIDIA hardware. CPU execution exists **only** as a correctness/CI path.
@@ -114,13 +125,15 @@ These are targets for sanity-checking measurements. They are not results.
                  │  3. ModelRunner.prepare(StepPlan) → flat input_ids, positions,        │
                  │       slot_mapping, block_tables, seq_lens, query_start_loc           │
                  │  4. Model.forward  (eager | CUDA-graph for decode-only batches)       │
-                 │       Embedding → 6 × [ 3 × DeltaNetBlock, 1 × AttnBlock ]            │
+                 │       Qwen3:   Embedding → 28 × AttnBlock (no gate, full RoPE)        │
                  │         → RMSNorm → lm_head                                           │
+                 │       Qwen3.5: Embedding → 6 × [ 3 × DeltaNetBlock, 1 × AttnBlock ]   │
+                 │         → RMSNorm → lm_head        (layer_types from config.json)     │
                  │       DeltaNetBlock: AddRMSNorm → in-proj → causal conv1d (conv state)│
                  │         → gated delta rule (prefill: chunked | decode: recurrent;     │
                  │           reads/writes the seq's fp32 state slot) → gated norm →      │
                  │           out-proj → AddRMSNorm → SwiGLU MLP                          │
-                 │       AttnBlock: AddRMSNorm → QKV(+gate) → QK-norm → partial RoPE →   │
+                 │       AttnBlock: AddRMSNorm → QKV(+gate) → QK-norm → (partial) RoPE → │
                  │         KV write (paged) → Attention(prefill: tiled flash | decode:   │
                  │         paged) → sigmoid gate → O-proj → AddRMSNorm → SwiGLU MLP      │
                  │  5. Sampler (batched GPU: penalties → temp → top-k → top-p → sample)  │
@@ -134,7 +147,7 @@ These are targets for sanity-checking measurements. They are not results.
 
 The **engine is a library** (`ember.engine.LLMEngine.step()`). The HTTP server is a thin adapter,
 so offline benchmarks and tests drive the engine with no HTTP involved. The process and threading
-model is decided in ADR-0006 (M2).
+model gets its own ADR in M2.
 
 ### Package layout (planned)
 
@@ -144,9 +157,10 @@ ember/
   weights.py         safetensors loading, dtype cast, tied-embedding handling
   tokenizer.py       HF `tokenizers` + chat template rendering + incremental detokenizer
   model/
-    layers.py        RMSNorm variants, partial mRoPE, gated GQA attention, Gated DeltaNet, SwiGLU
-    decoder.py       Qwen3.5 hybrid decoder (config-driven layer_types)
-  state/             DeltaNet recurrent + conv state slot pool
+    layers.py        RMSNorm, RoPE (+ partial mRoPE in M3.5), GQA attention w/ QK-norm (+ output gate), SwiGLU
+    deltanet.py      Gated DeltaNet + causal conv1d (M3.5)
+    decoder.py       one config-driven decoder: Qwen3 dense, Qwen3.5 hybrid (layer_types)
+  state/             DeltaNet recurrent + conv state slot pool (M3.5)
   kv/
     allocator.py     block allocator, refcounts, free list
     block_manager.py block tables, prefix cache, COW, swap
@@ -287,7 +301,7 @@ in the measurement window, after warmup is excluded.
 
 | Tier | Where | Content | Gate |
 |---|---|---|---|
-| **Unit** | CPU, no downloads | config parsing; RoPE variants vs HF functions; tiny **random-init** Qwen3.5 text models (HF config, few layers) vs HF in fp32; allocator/block-manager property tests (Hypothesis); scheduler simulation with a fake model; sampler; detokenizer; stop matching | every commit, hosted CI |
+| **Unit** | CPU, no downloads | config parsing; RoPE variants vs HF functions; tiny **random-init** Qwen3 (and from M3.5 Qwen3.5 text) models (HF config, few layers) vs HF in fp32; allocator/block-manager property tests (Hypothesis); scheduler simulation with a fake model; sampler; detokenizer; stop matching | every commit, hosted CI |
 | **Kernel** | GPU; tiny shapes also under `TRITON_INTERPRET=1` on CPU | each Triton kernel vs PyTorch reference over parameterized shapes/dtypes, including ragged lengths and block boundaries | GPU: local gate; interpreter: hosted CI |
 | **Golden** | GPU (fp16) + CPU (fp32), real weights | (a) last-position and all-position logits vs HF on fixed prompts; (b) **50 prompts × 32 greedy tokens**, exact match; fp16 tie-margin rule per I10 | local gate on every change. Fixtures come from `scripts/make_golden.py` with pinned HF versions, so HF isn't needed at test time |
 | **Equivalence** | GPU | I10: every serving path vs the reference single-sequence path | local gate from M2 onward |
@@ -329,10 +343,9 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   wired up, hosted CI (CPU), model download script, **measured** HBM bandwidth and FP16/FP32 GEMM
   peak microbenchmarks recorded in EVIDENCE.md.
   *Exit:* `scripts/gate.sh` runs green with empty test suites; peaks recorded.
-- [ ] **M1 — Correct single-sequence forward + greedy decode.** safetensors loader (text weights
-  only), RMSNorm variants, partial interleaved mRoPE (text positions), gated GQA attention with
-  QK-norm, Gated DeltaNet (recurrent PyTorch reference + causal conv1d), SwiGLU, contiguous KV
-  cache + state, greedy loop, tokenizer + chat template. Golden fixtures for Qwen3.5-0.8B.
+- [ ] **M1 — Correct single-sequence forward + greedy decode (Qwen3-0.6B).** safetensors loader
+  (tied-embedding dedup), RMSNorm, RoPE, GQA attention with QK-norm, SwiGLU, contiguous KV
+  cache, greedy loop, tokenizer + chat template. Golden fixtures for Qwen3-0.6B.
   *Exit:* logits within tolerance, 50/50 prompts exact greedy match (with the tie rule in fp16),
   tiny-model tests in hosted CI. Single-stream decode tok/s recorded as the first baseline.
 - [ ] **M2 — Naive static batching + HTTP API + streaming; first benchmark baseline.** Padded batch
@@ -343,6 +356,13 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
 - [ ] **M3 — Paged KV cache + continuous batching.** Block allocator, block tables, slot mapping,
   iteration-level scheduler (FCFS), recompute preemption. PyTorch-reference paged attention first.
   *Exit:* I1–I10 tests green; fragmentation and max-concurrency vs naive reported.
+- [ ] **M3.5 — Qwen3.5-0.8B hybrid support** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)).
+  Text-only weight loading (skip vision/MTP), attention output gate, partial interleaved mRoPE
+  (verify it reduces to 1-D RoPE for text), Gated DeltaNet (recurrent PyTorch reference) + causal
+  conv1d, `StateSlotPool`, two-pool admission control, invariant I4b.
+  *Exit:* Qwen3.5 golden tests (logits + 50-prompt greedy) green. Both models serve through the
+  same paged continuous-batching engine. Max concurrency is reported per model under the same
+  memory budget.
 - [ ] **M4 — Custom Triton kernels + CUDA graphs.** Paged decode attention, tiled flash prefill
   (online softmax), fused add+RMSNorm, fused RoPE, **chunked gated-delta-rule prefill and fused
   recurrent decode update**; CUDA graphs for decode; profiler write-up before and after.
@@ -372,7 +392,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
 | Risk | Impact | Mitigation / spike |
 |---|---|---|
 | Triton on sm_75 without tensor cores: `tl.dot` codegen/perf on TU117 | kernel milestone slower than hoped | spike in M0: run a Triton matmul + softmax smoke test; if `tl.dot` is poor, use FMA-style decode kernels (decode is memory-bound anyway) |
-| vLLM support for sm_75 + 4 GB in WSL2 | no vLLM baseline on this GPU | try in M2 with `--gpu-memory-utilization`, fp16 and Qwen3.5-0.8B. If it fails, record the exact error in EVIDENCE.md, keep llama.cpp as the local baseline, and run vLLM on rented hardware |
+| vLLM support for sm_75 + 4 GB in WSL2 | no vLLM baseline on this GPU | try in M2 with `--gpu-memory-utilization`, fp16 and Qwen3-0.6B (Qwen3.5-0.8B re-checked in M3.5). If it fails, record the exact error in EVIDENCE.md, keep llama.cpp as the local baseline, and run vLLM on rented hardware |
 | HF `transformers` support for `qwen3_5` | golden reference unavailable | the config was written with 4.57.0.dev0; pin the first released version that includes `qwen3_5` and record it with the fixtures |
 | Gated DeltaNet reference speed (recurrent PyTorch is O(T) Python steps) | slow golden runs | acceptable for M1 (prompts ≤ 512 tokens); chunked Triton kernel in M4 |
 | Baselines may not support hybrid Qwen3.5 on sm_75 | missing comparison | check in M2; record exact errors; rent hardware if needed |
