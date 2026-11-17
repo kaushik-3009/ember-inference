@@ -11,6 +11,7 @@ import torch.nn.functional as F
 from ember.config import ModelConfig
 from ember.kv.batched import BatchedKVCache
 from ember.kv.contiguous import ContiguousKVCache
+from ember.kv.paged import PagedKVCache, StepInputs
 from ember.model.layers import (
     RotaryEmbedding,
     apply_rope,
@@ -172,4 +173,60 @@ class Qwen3Model:
 
         last = h.view(b, t, -1)[torch.arange(b, device=self.device), new_lens - 1]
         last = rms_norm(last, self.w.final_norm, c.rms_norm_eps)
+        return F.linear(last, self.w.lm_head).float()
+
+    # ---- M3: paged KV cache, ragged token batch (ADR-0009) -----------------------------------
+
+    def new_paged_kv_cache(
+        self, num_blocks: int, block_size: int = 16, dtype: torch.dtype | None = None
+    ) -> PagedKVCache:
+        c = self.config
+        return PagedKVCache(
+            c.num_layers, num_blocks, block_size, c.num_kv_heads, c.head_dim,
+            dtype or self.dtype, self.device,
+        )  # fmt: skip
+
+    @torch.inference_mode()
+    def forward_paged(self, inp: StepInputs, kv: PagedKVCache) -> torch.Tensor:
+        """One step over a ragged batch: prefill chunks and decode tokens mixed freely.
+
+        Linear layers run on the flat [N, hidden] token batch (no padding). Attention scatters
+        queries into a padded [B, T] grid and gathers each row's context from the paged pool
+        through the block tables (the M3 reference path; M4 replaces the gather with a kernel).
+        Returns fp32 logits for `inp.logits_index`: [M, vocab].
+        """
+        c = self.config
+        n, b = inp.num_tokens, inp.num_rows
+        t = inp.q_positions.shape[1]
+        s = inp.gather_slots.shape[1]
+        cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
+        k_pos = torch.arange(s, device=self.device)
+        masked = (k_pos[None, None, :] > inp.q_positions[:, :, None]) | (
+            k_pos[None, None, :] >= inp.kv_lens[:, None, None]
+        )
+
+        h = F.embedding(inp.input_ids, self.w.embed)
+        for i, lw in enumerate(self.w.layers):
+            residual = h
+            x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
+            q = F.linear(x, lw.q_proj, lw.q_bias).view(n, c.num_heads, c.head_dim)
+            k = F.linear(x, lw.k_proj, lw.k_bias).view(n, c.num_kv_heads, c.head_dim)
+            v = F.linear(x, lw.v_proj, lw.v_bias).view(n, c.num_kv_heads, c.head_dim)
+            q = apply_rope(rms_norm(q, lw.q_norm, c.rms_norm_eps), cos, sin)
+            k = apply_rope(rms_norm(k, lw.k_norm, c.rms_norm_eps), cos, sin)
+            kv.k[i].index_copy_(0, inp.slot_mapping, k.to(kv.dtype))
+            kv.v[i].index_copy_(0, inp.slot_mapping, v.to(kv.dtype))
+
+            qpad = q.new_zeros(b, t, c.num_heads, c.head_dim)
+            qpad[inp.row_of_token, inp.col_of_token] = q
+            k_ctx = kv.k[i][inp.gather_slots].to(self.dtype)  # [B, S, KV, D]
+            v_ctx = kv.v[i][inp.gather_slots].to(self.dtype)
+            out = batched_causal_attention(qpad, k_ctx, v_ctx, masked, self.scaling)
+            out = out[inp.row_of_token, inp.col_of_token].reshape(n, c.num_heads * c.head_dim)
+            h = residual + F.linear(out, lw.o_proj)
+            residual = h
+            x = rms_norm(h, lw.post_attn_norm, c.rms_norm_eps)
+            h = residual + swiglu_mlp(x, lw.gate_proj, lw.up_proj, lw.down_proj)
+
+        last = rms_norm(h[inp.logits_index], self.w.final_norm, c.rms_norm_eps)
         return F.linear(last, self.w.lm_head).float()
