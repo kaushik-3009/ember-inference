@@ -78,6 +78,28 @@ def causal_attention(
     return torch.matmul(probs, vh).transpose(0, 1)  # [T, H, D]
 
 
+def batched_causal_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    masked: torch.Tensor,
+    scaling: float,
+) -> torch.Tensor:
+    """Padded-batch GQA attention (M2 static batching).
+
+    q: [B, T, H, D]; k, v: [B, S, KV, D]; masked: [B, T, S] (True = not visible).
+    Returns [B, T, H, D]. Same operation order as `causal_attention`.
+    """
+    group = q.shape[2] // k.shape[2]
+    k = k.repeat_interleave(group, dim=2)
+    v = v.repeat_interleave(group, dim=2)
+    qh, kh, vh = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)  # [B, H, *, D]
+    scores = torch.matmul(qh, kh.transpose(2, 3)) * scaling  # [B, H, T, S]
+    scores = scores.masked_fill(masked[:, None], float("-inf"))
+    probs = torch.softmax(scores, dim=-1, dtype=torch.float32).to(q.dtype)
+    return torch.matmul(probs, vh).transpose(1, 2)  # [B, T, H, D]
+
+
 def swiglu_mlp(
     x: torch.Tensor, gate: torch.Tensor, up: torch.Tensor, down: torch.Tensor
 ) -> torch.Tensor:

@@ -51,3 +51,53 @@ def greedy_generate(
         next_id = int(torch.argmax(logits[-1]).item())
         result.decode_step_s.append(time.perf_counter() - t0)
     return result
+
+
+def greedy_generate_static_batch(
+    model: Qwen3Model,
+    prompts: Sequence[Sequence[int]],
+    max_new_tokens: int,
+    stop_token_ids: Sequence[int] | None = None,
+) -> list[GenerateResult]:
+    """Naive static batching: prefill all prompts together, decode until *every* row is done.
+
+    Finished rows keep being computed (their outputs are ignored) and keep their KV slab: the
+    two wastes continuous batching removes in M3.
+    """
+    if not prompts or any(len(p) == 0 for p in prompts):
+        raise ValueError("empty prompt")
+    stop = set(model.config.eos_token_ids if stop_token_ids is None else stop_token_ids)
+    b = len(prompts)
+    lens = [len(p) for p in prompts]
+    kv = model.new_batched_kv_cache(b, max(lens) + max_new_tokens)
+    ids = torch.zeros(b, max(lens), dtype=torch.long)
+    for i, p in enumerate(prompts):
+        ids[i, : len(p)] = torch.tensor(list(p))
+    new_lens = torch.tensor(lens, device=model.device)
+
+    results = [GenerateResult(tokens=[], finish_reason="length") for _ in range(b)]
+    done = [False] * b
+    t0 = time.perf_counter()
+    next_ids = torch.argmax(model.forward_batch(ids.to(model.device), new_lens, kv), dim=-1)
+    host = next_ids.tolist()
+    prefill = time.perf_counter() - t0
+    ones = torch.ones(b, dtype=torch.long, device=model.device)
+    while True:
+        for i, r in enumerate(results):
+            r.prefill_s = prefill
+            if done[i]:
+                continue
+            r.tokens.append(host[i])
+            if host[i] in stop:
+                r.finish_reason, done[i] = "stop", True
+            elif len(r.tokens) >= max_new_tokens:
+                done[i] = True
+        if all(done):
+            return results
+        t0 = time.perf_counter()
+        next_ids = torch.argmax(model.forward_batch(next_ids[:, None], ones, kv), dim=-1)
+        host = next_ids.tolist()
+        dt = time.perf_counter() - t0
+        for i, r in enumerate(results):
+            if not done[i]:
+                r.decode_step_s.append(dt)

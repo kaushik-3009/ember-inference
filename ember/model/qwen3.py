@@ -9,10 +9,12 @@ import torch
 import torch.nn.functional as F
 
 from ember.config import ModelConfig
+from ember.kv.batched import BatchedKVCache
 from ember.kv.contiguous import ContiguousKVCache
 from ember.model.layers import (
     RotaryEmbedding,
     apply_rope,
+    batched_causal_attention,
     causal_attention,
     rms_norm,
     swiglu_mlp,
@@ -107,3 +109,67 @@ class Qwen3Model:
             h = h[-1:]
         h = rms_norm(h, self.w.final_norm, c.rms_norm_eps)
         return F.linear(h, self.w.lm_head).float()
+
+    # ---- M2: naive static batching over a padded [B, T] batch -------------------------------
+
+    def new_batched_kv_cache(self, batch_size: int, max_len: int) -> BatchedKVCache:
+        c = self.config
+        return BatchedKVCache(
+            c.num_layers, batch_size, max_len, c.num_kv_heads, c.head_dim, self.dtype, self.device
+        )
+
+    @torch.inference_mode()
+    def forward_batch(
+        self, input_ids: torch.Tensor, new_lens: torch.Tensor, kv: BatchedKVCache
+    ) -> torch.Tensor:
+        """Append `new_lens[b]` tokens to row b (input_ids: [B, T], right-padded).
+
+        Each row's tokens get absolute positions kv.lengths[b] + t (I5). Padding tokens are
+        computed but never written to the cache and never visible as keys.
+        Returns fp32 logits at each row's last valid token: [B, vocab].
+        """
+        c = self.config
+        b, t = input_ids.shape
+        start = kv.lengths
+        end = start + new_lens
+        t_idx = torch.arange(t, device=self.device)
+        positions = start[:, None] + t_idx[None, :]  # [B, T]
+        valid = t_idx[None, :] < new_lens[:, None]
+        rows_v, ts_v = valid.nonzero(as_tuple=True)
+        pos_v = positions[rows_v, ts_v]
+        flat_v = rows_v * t + ts_v
+        s = int(end.max().item())
+        k_pos = torch.arange(s, device=self.device)
+        # Query (b, t) sees key s iff s <= its position and s is a real token of row b.
+        masked = (k_pos[None, None, :] > positions[:, :, None]) | (
+            k_pos[None, None, :] >= end[:, None, None]
+        )
+        cos, sin = self.rope.cos_sin(positions.reshape(-1), self.dtype)
+
+        h = F.embedding(input_ids.reshape(-1), self.w.embed)  # [B*T, hidden]
+        for i, lw in enumerate(self.w.layers):
+            residual = h
+            x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
+            n = x.shape[0]
+            q = F.linear(x, lw.q_proj, lw.q_bias).view(n, c.num_heads, c.head_dim)
+            k = F.linear(x, lw.k_proj, lw.k_bias).view(n, c.num_kv_heads, c.head_dim)
+            v = F.linear(x, lw.v_proj, lw.v_bias).view(n, c.num_kv_heads, c.head_dim)
+            q = apply_rope(rms_norm(q, lw.q_norm, c.rms_norm_eps), cos, sin)
+            k = apply_rope(rms_norm(k, lw.k_norm, c.rms_norm_eps), cos, sin)
+            kv.write(i, rows_v, pos_v, k[flat_v], v[flat_v])
+            out = batched_causal_attention(
+                q.view(b, t, c.num_heads, c.head_dim),
+                kv.k[i, :, :s],
+                kv.v[i, :, :s],
+                masked,
+                self.scaling,
+            )
+            h = residual + F.linear(out.reshape(n, c.num_heads * c.head_dim), lw.o_proj)
+            residual = h
+            x = rms_norm(h, lw.post_attn_norm, c.rms_norm_eps)
+            h = residual + swiglu_mlp(x, lw.gate_proj, lw.up_proj, lw.down_proj)
+        kv.lengths = end
+
+        last = h.view(b, t, -1)[torch.arange(b, device=self.device), new_lens - 1]
+        last = rms_norm(last, self.w.final_norm, c.rms_norm_eps)
+        return F.linear(last, self.w.lm_head).float()
