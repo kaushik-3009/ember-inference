@@ -112,3 +112,19 @@ matters a lot (chapter 01).
 
 **WSL2.** Windows Subsystem for Linux: a Linux virtual machine on Windows, where Ember runs.
 
+
+**W16A32.** Weights stored in 16-bit (fp16), activations and all arithmetic in 32-bit (fp32). It halves weight memory and keeps fp32 accuracy (chapter 05).
+
+**GEMV.** Matrix × vector: a matmul with a single input row. Its speed is set by how fast the weights can be read, not by arithmetic.
+
+**Dequantize.** Convert stored low-precision weights back to the compute precision (here fp16 → fp32) before multiplying.
+
+**CUDA-graph replay (benchmarking).** Record many GPU calls once, then replay them back to back. Used to time kernels without the GPU idling or the host getting in the way.
+
+**Linear attention.** Attention replaced by a fixed-size running state that is updated each token. Memory doesn't grow with context length.
+
+**Gated DeltaNet.** The linear-attention layer in Qwen3.5. Each token decays the state (the "gate"), then writes only the *error* between the value and the state's current prediction (the "delta rule").
+
+**Hybrid model.** A model mixing layer types. Qwen3.5-0.8B has 18 DeltaNet + 6 attention layers, so each sequence needs both a KV cache and a fixed state.
+
+**State slot.** A preallocated piece of GPU memory holding one sequence's DeltaNet state (~19 MiB for Qwen3.5-0.8B). Plays the role for hybrid layers that KV blocks play for attention.

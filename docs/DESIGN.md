@@ -374,6 +374,9 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   *Exit:* Qwen3.5 golden tests (logits + 50-prompt greedy) green. Both models serve through the
   same paged continuous-batching engine. Max concurrency is reported per model under the same
   memory budget.
+  *Progress:* (a) W16A32 done 2026-11-17 (EVIDENCE E-12). (b) Qwen3.5 forward: reference
+  implementation + tiny-model tests written; Gated DeltaNet prefill uses the chunked (UT) form
+  and decode the recurrent form, as the HF reference does (ADR-0010). (c) serving: planned.
 - [ ] **M4 — Custom Triton kernels + CUDA graphs.** Paged decode attention, tiled flash prefill
   (online softmax), fused add+RMSNorm, fused RoPE, **chunked gated-delta-rule prefill and fused
   recurrent decode update**; CUDA graphs for decode; profiler write-up before and after.

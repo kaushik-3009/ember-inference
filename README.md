@@ -18,13 +18,13 @@ kernels) serving Qwen3-0.6B and Qwen3.5-0.8B on a single NVIDIA GPU.
 | M1 | Correct Qwen3 forward pass + golden tests | done | [02](docs/learn/02-m1-forward-pass.md) | E-5, E-6 |
 | M2 | Static batching, sampler, HTTP API, first baselines | done | [03](docs/learn/03-m2-serving.md) | E-7, E-8 |
 | M3 | Paged KV cache + continuous batching | done | [04](docs/learn/04-m3-paged-kv-continuous-batching.md) | E-9, E-10 |
-| M3.5 | Qwen3.5 hybrid model + W16A32 Triton GEMM | | | |
+| M3.5 | Qwen3.5 hybrid model + W16A32 Triton GEMM | a done, b/c in progress | [05](docs/learn/05-m3.5-fp16-weights-and-qwen3.5.md) | E-12 |
 | M4 | Triton kernels + CUDA graphs | | | |
 | M5 | Prefix caching, chunked prefill, policies | | | |
 | M6 | Speculative decoding + quantization | | | |
 | M7 | Full benchmark report | | | |
 
-Status: M0–M3 done; next M3.5. Continuous batching cut chat p99 TTFT at 0.25 req/s from 25 s to 0.52 s (EVIDENCE E-10), but Ember still trails llama.cpp. Profiling (E-11) shows decode is bound by Python kernel launches, not the GPU. The learning guide explains why.
+Status: M0–M3 done; M3.5a (fp16-stored weights, W16A32) done: 1.6–1.9× serving throughput from a 5.8× larger KV pool, at ~20% higher per-token latency until CUDA graphs (E-12). Now: the Qwen3.5 hybrid forward pass (M3.5b). Continuous batching cut chat p99 TTFT at 0.25 req/s from 25 s to 0.52 s (EVIDENCE E-10), but Ember still trails llama.cpp. Profiling (E-11) shows decode is bound by Python kernel launches, not the GPU. The learning guide explains why.
 
 ## Dev setup (WSL2 / Linux)
 

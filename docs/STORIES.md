@@ -238,3 +238,32 @@ interviewer is likely to ask, plus short answers.
   - *What did you learn about benchmarking?* A host-bound engine's speed follows the CPU's
     moment-to-moment state, and near saturation queueing amplifies it. Single runs aren't
     evidence; claims now need ≥3 repeats.
+
+## S11. A 1.9× faster kernel that made every step slower
+
+- **Situation.** On a GPU without tensor cores, fp16 matmuls are 6× slower than fp32, so the
+  engine computed in fp32. But fp32 weights filled half the 4 GB card and left room for only
+  ~2,300 tokens of KV cache.
+- **Task.** Halve the weight memory without losing fp32 math or accuracy.
+- **Action.**
+  - **Checked the precondition first.** Of 751 M bf16 weights, 0.016% change in fp16 (all
+    below 7.6e-6) and none overflow. Made it a script so the number is reproducible.
+  - **Wrote a Triton "W16A32" linear:** fp16 loads, fp32 FMA. Three modes picked by row count:
+    a GEMV for decode, `tl.dot` tiles for small M, dequantize + cuBLAS for prefill.
+  - **Caught a benchmarking artifact.** The first sweep was distorted by the GPU down-clocking
+    between calls. Switched to CUDA-graph replay, and measured host launch cost separately.
+  - **Gated it on the golden tests:** 0 top-1 changes, 50/50 greedy.
+  - **Ran an interleaved A/B, 3 repeats**, rather than trusting one run (the lesson from S10).
+- **Result (E-12).**
+  - KV pool 2,288 → 13,376 tokens; serving throughput **1.6–1.9×**; tail TTFT **3–10×** lower.
+  - **But** per-token latency at light load got **~22% worse**, even though the decode
+    kernel alone is 1.9× faster. The step profiler showed why: decode is launch-bound, and
+    Triton's Python launcher costs 58 µs per call vs 26 µs for cuBLAS. 197 calls ≈ +6 ms of
+    host time per step, while the GPU's saving lands in time it was idle anyway.
+  - Kept fp16 as the default (capacity wins under load) and documented the trade. The
+    explicit fix is CUDA graphs in M4.
+- **Follow-ups.**
+  - *Why not just report the kernel speed-up?* Because the end-to-end number disagreed, and
+    explaining the disagreement is the finding.
+  - *What would you do with more time?* CUDA graphs first. Then fuse the dequant into the
+    M ≥ 4 path, where our tiles are 0.6–1.0× of cuBLAS.

@@ -1,0 +1,27 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-17T09:46:51+00:00",
+    "git_sha": "83b957438e1566f79220e6894e9fd1b788d8dc4b",
+    "git_dirty": false,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "model_dir": "/home/kaushik_sp/models/qwen3-0.6b",
+  "checkpoint_dtypes": [
+    "torch.bfloat16"
+  ],
+  "elements": 751632384,
+  "inexact_in_fp16": 120378,
+  "inexact_frac": 0.00016015541980692519,
+  "over_fp16_max": 0,
+  "max_abs_among_inexact": 7.599592208862305e-06,
+  "skipped_tensors": 0
+}

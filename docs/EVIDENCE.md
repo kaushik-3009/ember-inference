@@ -417,6 +417,99 @@ Common to E-1 through E-4:
     killed server; fixed in `5caca70`).
   - The cause of the slow E-10 long runs is unknown.
 
+### E-12: W16A32 (fp16-stored weights, fp32 math) halves weight memory at no accuracy cost; serving throughput 1.6–1.9× from the 5.8× larger KV pool, but each decode step is ~10–16 ms slower (Triton launch overhead)
+- Date: 2026-11-17. GPU, driver and OS as E-1; torch 2.11.0+cu128, triton 3.6.0.
+- Model / precision: Qwen3-0.6B. Weights stored in fp16 (cast from the bf16 checkpoint), every
+  matmul in fp32 (`ember/kernels/w16a32.py`). KV in fp16 (as E-9/E-10).
+- **(a) bf16 → fp16 storage is nearly exact.** Command:
+  `python -m bench.fp16_exactness --model-dir ~/models/qwen3-0.6b` at `83b9574` (clean).
+  Raw: `bench/results/fp16_exactness_20261117T094651Z.json`.
+  - 751,632,384 elements, all bf16.
+  - **120,378 (0.016%)** change when stored in fp16. All of them have |x| ≤ 7.6e-6 (fp16's
+    subnormal range).
+  - **0 values** above the fp16 maximum.
+- **(b) Kernel sweep.** Command: `python -m bench.w16a32_gemm` at `ed9ffac` (clean). Raw:
+  `bench/results/w16a32_gemm_20261117T090225Z.json`.
+  - GPU time per call via `triton.testing.do_bench_cudagraph` (CUDA-graph replay, clocks kept
+    up). SM clock median 1,890 MHz.
+  - Results: µs per call, cuBLAS fp32 (fp32 weights) → W16A32 default config, and speed-up.
+
+    | Linear (N×K) | M=1 | M=2 | M=4 | M=8 | M=16 | M=64 | M=520 |
+    |---|---|---|---|---|---|---|---|
+    | q_proj 2048×1024 | 49→31 (1.60×) | 1.11× | 0.97× | 0.91× | 0.81× | 0.73× | 0.93× |
+    | gate/up 3072×1024 | 71→42 (1.71×) | 1.30× | 0.98× | 0.80× | 0.64× | 0.70× | 0.93× |
+    | down 1024×3072 | 72→42 (1.74×) | 1.31× | 0.80× | 0.89× | 0.59× | 0.79× | 0.92× |
+    | lm_head 151936×1024 | 3,346→1,780 (1.88×) | 1.32× | 1.01× | 1.04× | 0.79× | 0.65× | 0.64× |
+
+    k/v and o_proj follow the same pattern (1.47–1.68× at M=1, 0.60–0.91× at M≥4).
+  - **Host cost per call** (1,000 unsynced calls, 1×1024×1024): **58.4 µs** for W16A32 vs
+    **26.3 µs** for F.linear.
+  - Reading: W16A32 wins only where the work is pure weight streaming (M ≤ 2). For M ≥ 4 our
+    tiles, or the dequantize-then-cuBLAS path, are 0.6–1.0× of cuBLAS on fp32 weights. The
+    gain there is memory, not speed.
+- **(c) Accuracy.** `pytest tests/golden/test_w16a32_golden.py` at `f90760b`, against the E-5
+  HF fp32 fixtures:
+  - max |Δlogit| = 6.7e-5 (last position, full vocabulary) and 2.2e-4 (top-32 at every
+    position), with **0 top-1 changes**;
+  - greedy **50/50** exact single-sequence; **49/50** in the serving configuration (paged
+    engine, fp16 KV). The one exemption is prompt 6 at a 0.0004 margin, the same fp16-KV tie
+    as E-9.
+  - Frozen as `[qwen3-0_6b.w16a32]` in `tests/golden/tolerances.toml`.
+- **(d) Memory.** Weights go from 2.2 GiB to **1.11 GiB**. With the same startup profiling, the
+  KV pool grows from 143 blocks (2,288 tokens) to **836 blocks (13,376 tokens)**.
+- **(e) Serving A/B, 3 interleaved repeats.** `scripts/bench_repeat.sh w16ab 3 inf 0.5 --
+  "--weight-dtype float16" -- "--weight-dtype float32"` at `c8e92cd`. Every one of the 24 runs
+  is `git_dirty: false` and 32/32 succeeded. Same E-8 workloads (chat, long), 32 requests,
+  fresh server per run, configs alternated. Raw: `bench/results/loadgen_w16ab-c{1,2}-rep{1,2,3}_*.json`
+  and `metrics_w16ab-*.tsv`. Values are median [min..max] over the 3 repeats; c1 = fp16
+  weights, c2 = fp32 weights.
+
+    | Workload | Metric | fp16 weights (W16A32) | fp32 weights |
+    |---|---|---|---|
+    | chat, offline | throughput tok/s | **135.1** [131.1..136.0] | 84.3 [83.6..88.8] |
+    | | TTFT p99 ms | **3,689** [3,671..3,719] | 39,562 [38,364..40,519] |
+    | | TPOT p50 ms | 165.8 [158.9..167.3] | 83.0 [80.7..84.5] |
+    | | peak running / preemptions per run | 32 / 0 | 13–14 / 17–20 |
+    | chat, 0.5 req/s | TTFT p99 ms | **515** [476..585] | 1,316 [872..1,744] |
+    | | TPOT p50 ms | 87.0 [85.4..88.4] | **70.5** [69.3..73.2] |
+    | | TPOT p99 ms | **99.7** [94.7..103.9] | 128.3 [124.7..132.0] |
+    | long, offline | throughput tok/s | **68.5** [67.7..68.5] | 35.3 [35.1..37.4] |
+    | | TTFT p99 ms | **23,330** [23,315..23,531] | 53,330 [51,091..54,425] |
+    | | peak running | 24 | 4 |
+    | long, 0.5 req/s | TTFT p99 ms | **1,231** [1,158..1,280] | 7,443 [7,347..8,326] |
+    | | TPOT p50 ms | 91.5 [84.4..96.2] | **75.6** [75.5..78.1] |
+
+  - Throughput is **1.6× (chat) and 1.9× (long)** with fp16 weights, and tail TTFT drops
+    3–10×. Cause: the bigger pool runs 32 rather than 13 chat requests (24 rather than 4 long)
+    at once, with no preemptions.
+  - Offline TPOT doubles (166 vs 83 ms) because each step carries 2–6× more rows. That is the
+    throughput/latency trade of a fuller batch, not a regression.
+  - At 0.5 req/s, with similar batch sizes (peak 9–10 running), **TPOT p50 is 21–23% worse
+    with fp16 weights**. The spreads do not overlap.
+- **(f) Why the per-step cost rose.** `python -m bench.profile_step --weight-dtype {float16,float32}`
+  at `490abf4` (clean). Raw: `bench/results/profile_step_20261117T094323Z.json` (fp16) and
+  `..._094548Z.json` (fp32). Forward wall ms, fp16 vs fp32 weights:
+
+    | Decode rows × ctx | 1×128 | 4×128 | 8×128 | 13×128 | 13×400 |
+    |---|---|---|---|---|---|
+    | forward ms, fp16 weights | 63.1 | 71.7 | 80.0 | 84.1 | 96.3 |
+    | forward ms, fp32 weights | 53.4 | 61.9 | 71.3 | 69.8 | 81.2 |
+
+  - Device ops per step are about the same (1,824 vs 1,823 at 1 row). The step is launch-bound
+    (E-11), so the ~32 µs extra host cost per Triton call × 197 linears ≈ **6.3 ms** explains
+    most of the +10 ms. The rest is consistent with the M ≥ 4 kernels being slower than cuBLAS
+    (b).
+  - The kernels' M=1 GPU-time advantage does not show: the GPU is idle most of a launch-bound
+    step (idle-throttle in 50% of clock samples), so kernel time is not the bottleneck.
+- **Decision:** keep fp16 weights as the serving default (`--weight-dtype float16`). Capacity
+  dominates under load, and the per-token loss is a launch-overhead problem that CUDA graphs
+  (M4) remove. `--weight-dtype float32` remains for latency-sensitive, low-concurrency use.
+- Limitations:
+  - One GPU, laptop clocks not locked.
+  - The +6.3 ms estimate is microbenchmark launch cost × call count, not a trace of the server.
+  - (c) was measured in the test run, not saved as a JSON.
+  - 3 repeats bound the run-to-run spread but are not a statistical test.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -426,3 +519,4 @@ Common to E-1 through E-4:
 | Profiles explaining vLLM's ~200 ms TPOT and llama.cpp's prefill rate | Nsight / torch profiler | — | PENDING |
 | Profile of the M3 TPOT regression (decode rows vs prefill-in-step) | torch profiler | `python -m bench.profile_step` + `EMBER_STEP_TRACE` | DONE → E-11 |
 | Repeat runs of E-10 for variance (≥3 per point; long @0.5 has 3 runs, see E-11) | time only | `ENGINES=ember scripts/bench_compare.sh m3-rep` | PENDING |
+| W16A32 launch-overhead fix: CUDA-graph the decode step and re-run the E-12 A/B | time only | M4 | PENDING |
