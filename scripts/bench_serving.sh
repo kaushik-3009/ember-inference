@@ -7,6 +7,7 @@
 # Env: EMBER_MODELS (default ~/models), NUM_REQUESTS (default 32), WORKLOADS (default "chat long"),
 #      PORT (default 8011), EMBER_MODEL (Ember only; default qwen3-0.6b, or qwen3.5-0.8b),
 #      EMBER_SRC (Ember only: run the server from this checkout, e.g. a baseline worktree),
+#      FRESH_TRITON_CACHE=1 (empty Triton kernel cache for this server),
 #      plus engine-specific: EMBER_ARGS (e.g. "--engine static",
 #      "--kv-dtype float32"), VLLM_DTYPE (default float16), VLLM_VENV.
 # For Ember, /metrics is sampled every 0.5 s during each run into bench/results/metrics_*.tsv
@@ -23,6 +24,13 @@ served="qwen3-0.6b"
 [[ "$engine" == ember ]] && served="$EMBER_MODEL"
 PY="$HOME/.venvs/ember/bin/python"
 log="/tmp/bench_server_${label}.log"
+
+# FRESH_TRITON_CACHE=1: start the server with an empty Triton kernel cache, like a fresh
+# deployment, so JIT compiles that happen mid-serving are measured (a warm ~/.triton hides them).
+if [[ "${FRESH_TRITON_CACHE:-0}" == 1 ]]; then
+  export TRITON_CACHE_DIR; TRITON_CACHE_DIR="$(mktemp -d /tmp/triton-cache-XXXX)"
+  trap_cache="$TRITON_CACHE_DIR"
+fi
 
 case "$engine" in
   ember)
@@ -53,6 +61,7 @@ pid=$!
 # On exit: stop the server; if an engine step failed, keep its full log (with the traceback)
 # next to the results, since /tmp does not survive a WSL restart.
 trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  [[ -n "${trap_cache:-}" ]] && rm -rf "$trap_cache"
   grep -q "engine step failed" "$log" 2>/dev/null && cp "$log" "bench/results/server_${label}_FAILED.log"' EXIT
 
 for _ in $(seq 1 600); do
