@@ -1,0 +1,1293 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-18T05:45:52+00:00",
+    "git_sha": "a38e86bf8c3043fa4da0c8afd9ee8a59ceccb6cc",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "clocks": {
+    "n_samples": 1580,
+    "sm_mhz_min": 300.0,
+    "sm_mhz_median": 1665.0,
+    "sm_mhz_max": 1905.0,
+    "mem_mhz_median": 6000.0,
+    "frac_samples_idle_throttle": 0.6392405063291139
+  },
+  "results": [
+    {
+      "m": 2,
+      "winner": {
+        "bm": 2,
+        "bn": 64,
+        "bk": 8,
+        "num_warps": 1,
+        "num_stages": 2,
+        "mode": "r1",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 13178.13593673094,
+        "kmajor_default": 24728.214895648132,
+        "best_single_config": 12736.291498084016,
+        "best_per_shape": 10177.09365448325,
+        "roofline": 8354.383644444444
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 104.58508597479927,
+          "kmajor_default_us": 323.80512555440265,
+          "best_us": 76.5579891204834,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 69.90506666666667
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 37.68502862112863,
+          "kmajor_default_us": 78.40724762748269,
+          "best_us": 35.26296738655336,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 7.8247212972797335,
+          "kmajor_default_us": 12.908092370400063,
+          "best_us": 6.245089187679521,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 64,
+            "bk": 8,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 0.18204444444444445
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 38.55987008596431,
+          "kmajor_default_us": 78.22094906208127,
+          "best_us": 37.58460508810507,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 70.53183972835542,
+          "kmajor_default_us": 148.99793293165126,
+          "best_us": 55.32252013683319,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 46.60337777777778
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 11.916134617116192,
+          "kmajor_default_us": 26.092532773812614,
+          "best_us": 14.572566499312718,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 64,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 5.8254222222222225
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 35.49961365502456,
+          "kmajor_default_us": 79.49732981230083,
+          "best_us": 31.189057903905066,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 67.07790819413823,
+          "kmajor_default_us": 151.74104372660318,
+          "best_us": 52.79966880535257,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 64.22239989042282,
+          "kmajor_default_us": 133.14133613340317,
+          "best_us": 49.281905378614155,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 4101.246719360352,
+          "kmajor_default_us": 3452.6796340942383,
+          "best_us": 2851.8802370343888,
+          "best_cfg": {
+            "bm": 2,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 2825.3297777777775
+        }
+      ]
+    },
+    {
+      "m": 4,
+      "winner": {
+        "bm": 4,
+        "bn": 64,
+        "bk": 8,
+        "num_warps": 1,
+        "num_stages": 2,
+        "mode": "r1",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 21323.5060988196,
+        "kmajor_default": 24931.20509375216,
+        "best_single_config": 14275.974244140683,
+        "best_per_shape": 12479.87776962152,
+        "roofline": 8354.383644444444
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 167.1850668417441,
+          "kmajor_default_us": 283.4717909495036,
+          "best_us": 93.75835327875048,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 69.90506666666667
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 58.75845994994538,
+          "kmajor_default_us": 80.76489576652868,
+          "best_us": 45.37830236481457,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 10.453980877285913,
+          "kmajor_default_us": 12.500648498535158,
+          "best_us": 6.875534806140633,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 64,
+            "bk": 8,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 0.18204444444444445
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 72.4241073043258,
+          "kmajor_default_us": 80.69243282079697,
+          "best_us": 39.44646097146548,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 112.41026785638597,
+          "kmajor_default_us": 150.47889848550162,
+          "best_us": 72.75173986280286,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 46.60337777777778
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 21.860009096981432,
+          "kmajor_default_us": 26.94300611813863,
+          "best_us": 16.347123781840008,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 64,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 5.8254222222222225
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 69.2007936983027,
+          "kmajor_default_us": 81.3400665918986,
+          "best_us": 39.28900013367335,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 99.39662528364626,
+          "kmajor_default_us": 152.00078222486707,
+          "best_us": 69.39768866887168,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 118.58523865820656,
+          "kmajor_default_us": 135.1024224724568,
+          "best_us": 67.53516693909962,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 6607.4751536051435,
+          "kmajor_default_us": 4219.732046127319,
+          "best_us": 3197.5194295247397,
+          "best_cfg": {
+            "bm": 4,
+            "bn": 256,
+            "bk": 8,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 2825.3297777777775
+        }
+      ]
+    },
+    {
+      "m": 12,
+      "winner": {
+        "bm": 16,
+        "bn": 128,
+        "bk": 16,
+        "num_warps": 2,
+        "num_stages": 2,
+        "mode": "kdot",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 45252.83438588443,
+        "kmajor_default": 18476.717998357955,
+        "best_single_config": 16350.61325225894,
+        "best_per_shape": 15869.894271976416,
+        "roofline": 8354.383644444444
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 312.5693504626934,
+          "kmajor_default_us": 149.1745501756668,
+          "best_us": 129.30050138699806,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 69.90506666666667
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 106.81693421469794,
+          "kmajor_default_us": 53.34203783071266,
+          "best_us": 48.172088795238075,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 72.143644756741,
+          "kmajor_default_us": 8.845423413561535,
+          "best_us": 8.981561197817904,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 0.18204444444444445
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 156.18918944742077,
+          "kmajor_default_us": 51.184290647506714,
+          "best_us": 49.15828080934899,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 207.50970840454102,
+          "kmajor_default_us": 101.97944226472275,
+          "best_us": 84.79575778162757,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 46.60337777777778
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 78.95906861148663,
+          "kmajor_default_us": 20.369694279689416,
+          "best_us": 19.36628348635931,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 5.8254222222222225
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 161.80255889892578,
+          "kmajor_default_us": 51.36123039783576,
+          "best_us": 49.50428528360801,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 207.5351799858941,
+          "kmajor_default_us": 93.9485858735584,
+          "best_us": 83.2945374080113,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 280.581865310669,
+          "kmajor_default_us": 89.74737987340053,
+          "best_us": 77.53180363139168,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 12436.26880645752,
+          "kmajor_default_us": 5763.717333475749,
+          "best_us": 4570.1056480407715,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 2825.3297777777775
+        }
+      ]
+    },
+    {
+      "m": 16,
+      "winner": {
+        "bm": 16,
+        "bn": 256,
+        "bk": 16,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "kdot",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 48524.645621770025,
+        "kmajor_default": 19558.74676281633,
+        "best_single_config": 18601.207543029355,
+        "best_per_shape": 16502.485470254927,
+        "roofline": 8354.383644444444
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 313.8440951966403,
+          "kmajor_default_us": 149.24922943115234,
+          "best_us": 136.51543935139972,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 69.90506666666667
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 144.41586362904516,
+          "kmajor_default_us": 54.234506686528526,
+          "best_us": 50.033648931063134,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 94.7362306382921,
+          "kmajor_default_us": 20.47527400346903,
+          "best_us": 8.818861817925926,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 0.18204444444444445
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 201.34312579506323,
+          "kmajor_default_us": 50.9842644567075,
+          "best_us": 48.530430184271104,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 379.0377448586857,
+          "kmajor_default_us": 129.77862358093262,
+          "best_us": 92.95885979712426,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 46.60337777777778
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 104.03727000345013,
+          "kmajor_default_us": 21.38986692093966,
+          "best_us": 19.6331950682628,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 5.8254222222222225
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 153.5530179460472,
+          "kmajor_default_us": 54.95666183274368,
+          "best_us": 49.841854789040305,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 206.5258005613922,
+          "kmajor_default_us": 97.3337541546738,
+          "best_us": 86.89516889370553,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 272.23391669137135,
+          "kmajor_default_us": 93.81431976954143,
+          "best_us": 81.1311000585556,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 12350.441551208496,
+          "kmajor_default_us": 5952.558898925781,
+          "best_us": 4743.057975769043,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 2825.3297777777775
+        }
+      ]
+    },
+    {
+      "m": 24,
+      "winner": {
+        "bm": 32,
+        "bn": 128,
+        "bk": 32,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "kdot",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 66040.88755750927,
+        "kmajor_default": 25220.162363084026,
+        "best_single_config": 24960.59419943584,
+        "best_per_shape": 24200.49524101677,
+        "roofline": 10936.64768
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 519.0423202514648,
+          "kmajor_default_us": 198.77371224023963,
+          "best_us": 184.60543496268136,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 91.51208727272727
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 196.03287939931832,
+          "kmajor_default_us": 74.64391072591147,
+          "best_us": 75.93691020176328,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 30.504029090909093
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 9.929002932648162,
+          "kmajor_default_us": 9.247193216275768,
+          "best_us": 7.798585598019586,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 0.2383127272727273
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 189.15561563828413,
+          "kmajor_default_us": 76.10057815303648,
+          "best_us": 75.51202627328726,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 30.504029090909093
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 337.42780836801677,
+          "kmajor_default_us": 142.39485850099658,
+          "best_us": 139.89569689776445,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 61.008058181818186
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 49.4704414525798,
+          "kmajor_default_us": 26.857676392509823,
+          "best_us": 25.401045357048847,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 7.626007272727273
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 189.05843825567337,
+          "kmajor_default_us": 76.32301031653562,
+          "best_us": 75.93011536054163,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 30.504029090909093
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 309.0552947100471,
+          "kmajor_default_us": 134.65309438779371,
+          "best_us": 133.35949460366615,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 53.38205090909091
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 427.8819347949738,
+          "kmajor_default_us": 122.59963108943059,
+          "best_us": 122.5730345501163,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 53.38205090909091
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 20550.905418395996,
+          "kmajor_default_us": 7555.5967807769775,
+          "best_us": 6927.991485595703,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 3698.613527272727
+        }
+      ]
+    },
+    {
+      "m": 32,
+      "winner": {
+        "bm": 32,
+        "bn": 128,
+        "bk": 32,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "kdot",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 66632.50121650526,
+        "kmajor_default": 26206.86580482067,
+        "best_single_config": 25918.473217311624,
+        "best_per_shape": 24919.104631389153,
+        "roofline": 14582.196906666666
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 530.9044471153846,
+          "kmajor_default_us": 205.63237611637558,
+          "best_us": 196.48608746735945,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 122.01611636363637
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 196.29685300067788,
+          "kmajor_default_us": 81.06534466421678,
+          "best_us": 79.5793645235957,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.67203878787878
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 10.559216833315821,
+          "kmajor_default_us": 10.113643203769719,
+          "best_us": 9.159381823106246,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 0.317750303030303
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 190.88280875727816,
+          "kmajor_default_us": 79.67088535578563,
+          "best_us": 77.30127970377603,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.67203878787878
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 338.8674582204511,
+          "kmajor_default_us": 147.86871777305123,
+          "best_us": 143.0287581223708,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 81.34407757575757
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 50.06163073521034,
+          "kmajor_default_us": 30.868503782484268,
+          "best_us": 26.215849574814495,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 10.168009696969696
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 191.54279456948333,
+          "kmajor_default_us": 79.59672139014727,
+          "best_us": 79.01925614901951,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.67203878787878
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 310.5746284363762,
+          "kmajor_default_us": 138.64711465187443,
+          "best_us": 134.72937876635257,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 71.17606787878788
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 430.21606777025306,
+          "kmajor_default_us": 127.27931680031193,
+          "best_us": 125.35981859479631,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 128,
+            "bk": 32,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 71.17606787878788
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 20710.886573791504,
+          "kmajor_default_us": 7803.159952163696,
+          "best_us": 7106.241607666016,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 4931.4847030303035
+        }
+      ]
+    }
+  ]
+}

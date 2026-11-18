@@ -1,0 +1,449 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-18T05:32:53+00:00",
+    "git_sha": "a38e86bf8c3043fa4da0c8afd9ee8a59ceccb6cc",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "clocks": {
+    "n_samples": 1591,
+    "sm_mhz_min": 300.0,
+    "sm_mhz_median": 1440.0,
+    "sm_mhz_max": 1905.0,
+    "mem_mhz_median": 6000.0,
+    "frac_samples_idle_throttle": 0.8334380892520428
+  },
+  "results": [
+    {
+      "m": 1,
+      "winner": {
+        "bm": 1,
+        "bn": 64,
+        "bk": 16,
+        "num_warps": 1,
+        "num_stages": 2,
+        "mode": "r1",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 9861.295545931136,
+        "kmajor_default": 24598.540251064485,
+        "best_single_config": 11447.114735927735,
+        "best_per_shape": 9755.635127778842,
+        "roofline": 8354.383644444444
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 77.55903566584868,
+          "kmajor_default_us": 290.7925993204117,
+          "best_us": 72.93030716652093,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 69.90506666666667
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 29.33967274087698,
+          "kmajor_default_us": 77.33590412139893,
+          "best_us": 32.426338521843284,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 8.421683216094971,
+          "kmajor_default_us": 21.157469860343046,
+          "best_us": 11.713383756242356,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 64,
+            "bk": 8,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 0.18204444444444445
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 34.23075594453731,
+          "kmajor_default_us": 94.71099065697712,
+          "best_us": 31.021257285233382,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 58.80417320298852,
+          "kmajor_default_us": 146.05507320827908,
+          "best_us": 52.831360499064125,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 46.60337777777778
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 11.368639945983887,
+          "kmajor_default_us": 28.54504674394554,
+          "best_us": 12.112740675608316,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 5.8254222222222225
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 28.3624265752911,
+          "kmajor_default_us": 79.79614918048566,
+          "best_us": 30.639078761592057,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 49.25330931490117,
+          "kmajor_default_us": 151.02279497229534,
+          "best_us": 48.68099065054031,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 48.478379249572754,
+          "kmajor_default_us": 134.0756855653913,
+          "best_us": 47.136379904666185,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 128,
+            "bk": 8,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 2830.7213647024973,
+          "kmajor_default_us": 3341.201934814453,
+          "best_us": 2765.0148664202006,
+          "best_cfg": {
+            "bm": 1,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 2825.3297777777775
+        }
+      ]
+    },
+    {
+      "m": 8,
+      "winner": {
+        "bm": 16,
+        "bn": 256,
+        "bk": 16,
+        "num_warps": 4,
+        "num_stages": 2,
+        "mode": "kdot",
+        "split_k": 0
+      },
+      "step_total_us": {
+        "row_major_default": 36970.91742385658,
+        "kmajor_default": 27193.919408646285,
+        "best_single_config": 17787.074485566573,
+        "best_per_shape": 15083.698322554483,
+        "roofline": 8354.383644444444
+      },
+      "shapes": [
+        {
+          "shape": "dn_in_qkv",
+          "n": 6144,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 290.60990917148877,
+          "kmajor_default_us": 285.15538787841797,
+          "best_us": 127.07523603117868,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 69.90506666666667
+        },
+        {
+          "shape": "dn_in_z",
+          "n": 2048,
+          "k": 1024,
+          "uses": 18,
+          "row_major_us": 101.7573277884667,
+          "kmajor_default_us": 83.72044618739638,
+          "best_us": 54.06962080699641,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 64,
+            "bk": 32,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "dn_in_b_or_a",
+          "n": 16,
+          "k": 1024,
+          "uses": 36,
+          "row_major_us": 23.651728280093693,
+          "kmajor_default_us": 18.30344796180725,
+          "best_us": 9.824661282468432,
+          "best_cfg": {
+            "bm": 32,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 0.18204444444444445
+        },
+        {
+          "shape": "dn_out",
+          "n": 1024,
+          "k": 2048,
+          "uses": 18,
+          "row_major_us": 131.01556503166586,
+          "kmajor_default_us": 82.72788912750954,
+          "best_us": 49.11370539403224,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 256,
+            "bk": 16,
+            "num_warps": 4,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "attn_q",
+          "n": 4096,
+          "k": 1024,
+          "uses": 6,
+          "row_major_us": 194.69026700414793,
+          "kmajor_default_us": 156.66226096775222,
+          "best_us": 84.87136023385185,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 46.60337777777778
+        },
+        {
+          "shape": "attn_k_or_v",
+          "n": 512,
+          "k": 1024,
+          "uses": 12,
+          "row_major_us": 50.01325735024043,
+          "kmajor_default_us": 34.41226646011951,
+          "best_us": 26.341995151563623,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 64,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 5.8254222222222225
+        },
+        {
+          "shape": "attn_o",
+          "n": 1024,
+          "k": 2048,
+          "uses": 6,
+          "row_major_us": 135.20714044570923,
+          "kmajor_default_us": 89.77148320939806,
+          "best_us": 44.851733189003134,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 23.30168888888889
+        },
+        {
+          "shape": "mlp_gate_or_up",
+          "n": 3584,
+          "k": 1024,
+          "uses": 48,
+          "row_major_us": 170.5158007144928,
+          "kmajor_default_us": 155.09901149298554,
+          "best_us": 81.87167553962031,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "mlp_down",
+          "n": 1024,
+          "k": 3584,
+          "uses": 24,
+          "row_major_us": 179.25307959841007,
+          "kmajor_default_us": 138.87470777218158,
+          "best_us": 74.90046048405193,
+          "best_cfg": {
+            "bm": 16,
+            "bn": 128,
+            "bk": 16,
+            "num_warps": 2,
+            "num_stages": 2,
+            "mode": "kdot",
+            "split_k": 0
+          },
+          "roofline_us": 40.77795555555555
+        },
+        {
+          "shape": "lm_head",
+          "n": 248320,
+          "k": 1024,
+          "uses": 1,
+          "row_major_us": 11632.188892364502,
+          "kmajor_default_us": 5736.8330637613935,
+          "best_us": 3763.462416330973,
+          "best_cfg": {
+            "bm": 8,
+            "bn": 256,
+            "bk": 8,
+            "num_warps": 1,
+            "num_stages": 2,
+            "mode": "r1",
+            "split_k": 0
+          },
+          "roofline_us": 2825.3297777777775
+        }
+      ]
+    }
+  ]
+}

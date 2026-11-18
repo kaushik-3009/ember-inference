@@ -180,10 +180,13 @@ def main() -> None:
     ap.add_argument("--weight-dtype", choices=["float16", "float32"], default="float16")
     ap.add_argument("--attention", choices=["kernel", "reference"], default="kernel")
     ap.add_argument("--cuda-graphs", action="store_true", help="replay decode-only shapes")
+    ap.add_argument("--deltanet", choices=["kernel", "reference"], default="kernel")
     a = ap.parse_args()
     model = load_model(
         a.model_dir, "cuda", torch.float32, weight_dtype=getattr(torch, a.weight_dtype)
     )
+    if hasattr(model, "deltanet_kernel"):
+        model.deltanet_kernel = a.deltanet == "kernel"
     kv_dtype = getattr(torch, a.kv_dtype)
     max_ctx = 600
     nb = 14 * (-(-max_ctx // BS))  # 14 rows' worth; +1 scratch block / slot for graph padding

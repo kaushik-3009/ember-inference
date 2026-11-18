@@ -16,6 +16,7 @@ from ember.engine.base import EngineBase
 from ember.engine.continuous import ContinuousBatchEngine
 from ember.engine.static import StaticBatchEngine
 from ember.model.qwen3 import Qwen3Model
+from ember.model.qwen3_5 import Qwen35Model
 from ember.model.registry import load_model
 from ember.server.app import create_app
 from ember.tokenizer import Tokenizer
@@ -55,6 +56,10 @@ def main() -> None:
         "--cuda-graphs", choices=["auto", "on", "off"], default="auto",
         help="replay pure-decode steps from CUDA graphs (auto: on with the attention kernel)",
     )  # fmt: skip
+    ap.add_argument(
+        "--deltanet", choices=["auto", "kernel", "reference"], default="auto",
+        help="Qwen3.5 decode rows: fused Triton DeltaNet update (auto on CUDA) or PyTorch ops",
+    )  # fmt: skip
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
 
@@ -62,6 +67,10 @@ def main() -> None:
     model = load_model(
         model_dir, args.device, torch.float32, weight_dtype=KV_DTYPES[args.weight_dtype]
     )
+    if isinstance(model, Qwen35Model) and args.deltanet != "auto":
+        if args.deltanet == "kernel" and model.device.type != "cuda":
+            raise SystemExit("the fused DeltaNet kernel needs CUDA")
+        model.deltanet_kernel = args.deltanet == "kernel"
     tok = Tokenizer(model_dir)
     engine: EngineBase
     if args.engine == "static":

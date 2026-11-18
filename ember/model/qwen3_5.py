@@ -28,6 +28,7 @@ import torch
 import torch.nn.functional as F
 from safetensors import safe_open
 
+from ember.kernels.layout import stored_matrix
 from ember.kv.contiguous import ContiguousKVCache
 from ember.kv.paged import PagedKVCache, StateInputs, StepInputs, paged_attention
 from ember.kv.state import StateSlotPool
@@ -255,7 +256,8 @@ def load_qwen35_weights(
                 is_matrix = short.endswith(".weight") and (
                     "_proj" in short or short == "embed_tokens.weight" or short == "lm_head.weight"
                 )
-                tensors[short] = f.get_tensor(name).to(weight_dtype if is_matrix else dtype)
+                t = f.get_tensor(name)
+                tensors[short] = stored_matrix(t, weight_dtype, dtype) if is_matrix else t.to(dtype)
 
     def take(name: str) -> torch.Tensor:
         try:
@@ -372,6 +374,8 @@ class Qwen35Model:
         # layer index -> index into the KV cache / DeltaNet state arrays
         self.slot = {i: j for j, i in enumerate(config.attn_layers)}
         self.slot.update({i: j for j, i in enumerate(config.linear_layers)})
+        # Serving decode rows: fused Triton DeltaNet update (M4) on CUDA, else the reference.
+        self.deltanet_kernel = device.type == "cuda"
 
     @classmethod
     def from_pretrained(
@@ -610,10 +614,19 @@ class Qwen35Model:
             full = torch.cat([conv_l[slots], xm[:, :, None]], dim=-1)  # [D, C, K]
             conv_l[slots] = full[:, :, 1:]
             mc = F.silu(F.conv1d(full, lw.conv1d, None, padding=0, groups=full.shape[1]))
-            q, k, v, g, beta = self._dn_inputs(lw, mc[:, :, -1], b[idx], a[idx], d)
-            out, new_rec = gated_delta_rule_recurrent(q, k, v, g, beta, rec_l[slots])
-            rec_l[slots] = new_rec
-            core[idx] = out[:, 0]
+            if self.deltanet_kernel:  # one launch; each state read and written once, in place
+                from ember.kernels.deltanet_decode import gdn_decode
+
+                g = -lw.a_log.float().exp() * F.softplus(a[idx].float() + lw.dt_bias)
+                core[idx] = gdn_decode(
+                    mc[:, :, -1], g, b[idx].sigmoid(), slots, rec_l,
+                    c.lin_num_k_heads, c.lin_k_dim, c.lin_v_dim,
+                ).to(core.dtype)  # fmt: skip
+            else:
+                q, k, v, g, beta = self._dn_inputs(lw, mc[:, :, -1], b[idx], a[idx], d)
+                out, new_rec = gated_delta_rule_recurrent(q, k, v, g, beta, rec_l[slots])
+                rec_l[slots] = new_rec
+                core[idx] = out[:, 0]
         return self._dn_out(lw, core, z)
 
     @torch.inference_mode()

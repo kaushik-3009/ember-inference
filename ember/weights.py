@@ -13,6 +13,7 @@ import torch
 from safetensors import safe_open
 
 from ember.config import ModelConfig
+from ember.kernels.layout import stored_matrix
 
 
 @dataclass
@@ -90,7 +91,9 @@ def load_weights(
                 if name.startswith(("visual.", "mtp.")):
                     continue
                 t = f.get_tensor(name)
-                tensors[name] = t.to(weight_dtype if is_matrix(name) else dtype)
+                tensors[name] = (
+                    stored_matrix(t, weight_dtype, dtype) if is_matrix(name) else t.to(dtype)
+                )
 
     def take(name: str) -> torch.Tensor:
         try:

@@ -19,6 +19,8 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 
+from ember.kernels.layout import is_kmajor
+
 
 class TileConfig(NamedTuple):
     bm: int  # rows per program (GEMV path: rows padded to this power of two, <= 8)
@@ -30,6 +32,10 @@ class TileConfig(NamedTuple):
     # "dot": tiled tl.dot; "dequant": convert W to fp32 in slices, then cuBLAS fp32 (large M,
     # where the conversion is cheap next to the GEMM and cuBLAS beats our dot path).
     mode: str = "dot"
+    # K-major weights only (M4): "r1" (rank-1 FMA updates, no reductions) or "kdot" (tl.dot
+    # straight from [K, N] tiles); split_k > 1 splits the K loop over programs (partial sums are
+    # added in a fixed order afterwards, so results stay deterministic). 0 = choose from shape.
+    split_k: int = 0
 
 
 DEQUANT_SLICE_BYTES = 64 << 20  # temporary fp32 weight slice (bounds memory for lm_head)
@@ -104,6 +110,85 @@ def _w16a32_gemv_kernel(  # type: ignore[no-untyped-def]
     )
 
 
+@triton.jit  # type: ignore[untyped-decorator]
+def _w16a32_kmajor_kernel(  # type: ignore[no-untyped-def]
+    x_ptr, wt_ptr, b_ptr, y_ptr,
+    M, N, K, k_per_split,
+    sxm, swk, sym,
+    HAS_BIAS: tl.constexpr, RANK1: tl.constexpr, SPLIT: tl.constexpr,
+    BM: tl.constexpr, BN: tl.constexpr, BK: tl.constexpr,
+):  # fmt: skip
+    """W stored K-major ([K, N], N contiguous): a K-row of W is one coalesced load, and the
+    [BK, BN] tile feeds tl.dot without a transpose. RANK1: acc += x[:, k] (x) W[k, :] for each k,
+    pure FMAs with no cross-lane reductions (best for a handful of rows)."""
+    pid_n = tl.program_id(0)
+    pid_m = tl.program_id(1)
+    pid_s = tl.program_id(2)
+    rm = pid_m * BM + tl.arange(0, BM)
+    rn = pid_n * BN + tl.arange(0, BN)
+    mmask = rm < M
+    nmask = rn < N
+    k_lo = pid_s * k_per_split
+    k_hi = tl.minimum(K, k_lo + k_per_split)
+    acc = tl.zeros((BM, BN), dtype=tl.float32)
+    for k0 in range(k_lo, k_hi, BK):
+        if RANK1:
+            for kk in tl.static_range(BK):
+                kin = (k0 + kk) < k_hi
+                xc = tl.load(x_ptr + rm * sxm + k0 + kk, mask=mmask & kin, other=0.0)
+                wr = tl.load(wt_ptr + (k0 + kk) * swk + rn, mask=nmask & kin, other=0.0)
+                acc += xc[:, None] * wr.to(tl.float32)[None, :]
+        else:
+            kk = k0 + tl.arange(0, BK)
+            kin = kk < k_hi
+            x = tl.load(x_ptr + rm[:, None] * sxm + kk[None, :], mask=mmask[:, None] & kin[None, :],
+                        other=0.0)  # fmt: skip
+            w = tl.load(wt_ptr + kk[:, None] * swk + rn[None, :], mask=kin[:, None] & nmask[None, :],
+                        other=0.0)  # fmt: skip
+            acc += tl.dot(x, w.to(tl.float32), input_precision="ieee")
+    if HAS_BIAS and SPLIT == 1:
+        acc += tl.load(b_ptr + rn, mask=nmask, other=0.0)[None, :]
+    out = y_ptr + pid_s * M * sym + rm[:, None] * sym + rn[None, :]
+    tl.store(out, acc, mask=mmask[:, None] & nmask[None, :])
+
+
+TARGET_PROGRAMS = 64  # ~4 per SM on TU117's 16 SMs: split K until a launch has about this many
+
+
+def _split_k(cfg: TileConfig, m: int, n: int, k: int) -> int:
+    if cfg.split_k:
+        return cfg.split_k
+    tiles = triton.cdiv(n, cfg.bn) * triton.cdiv(m, cfg.bm)
+    return int(max(1, min(TARGET_PROGRAMS // tiles, k // (4 * cfg.bk))))
+
+
+def default_kmajor_config(m: int, n: int, k: int) -> TileConfig:
+    """K-major weights: mode and tiles by M (EVIDENCE E-15 sweep, `bench/w16a32_kmajor.py`)."""
+    wide = n > 65536  # lm_head (vocab-sized N): enough programs without splitting K
+    bm = 1 << (m - 1).bit_length()
+    if m <= 2:
+        return (
+            TileConfig(bm, 64, 16, 1, mode="r1") if wide else TileConfig(bm, 128, 8, 4, mode="r1")
+        )
+    if m <= 4:
+        return (
+            TileConfig(bm, 256, 8, 2, mode="r1") if wide else TileConfig(bm, 128, 8, 4, mode="r1")
+        )
+    if m <= 8:
+        return (
+            TileConfig(8, 256, 8, 1, mode="r1") if wide else TileConfig(16, 128, 16, 2, mode="kdot")
+        )
+    if m <= 16:
+        return TileConfig(16, 256 if wide else 128, 16, 4 if wide else 2, mode="kdot")
+    if m <= 32:
+        return (
+            TileConfig(32, 256, 16, 4, mode="kdot")
+            if wide
+            else TileConfig(32, 128, 32, 4, mode="kdot")
+        )
+    return TileConfig(0, 0, 0, mode="dequant")
+
+
 def default_config(m: int, n: int, k: int) -> TileConfig:
     """Mode and tiles by M; chosen from the `bench/w16a32_gemm.py` sweep (EVIDENCE E-12)."""
     if m <= 8:
@@ -138,6 +223,12 @@ def w16a32_linear(
     if x2.stride(1) != 1:
         x2 = x2.contiguous()
     m, n = x2.shape[0], w.shape[0]
+    if w.shape[1] == k and is_kmajor(w):
+        if m == 0:
+            return x.new_empty(*lead, n)
+        return _kmajor_linear(x2, w, bias, config or default_kmajor_config(m, n, k)).reshape(
+            *lead, n
+        )
     if w.shape[1] != k or w.stride(1) != 1:
         raise ValueError(f"weight {tuple(w.shape)} incompatible with input {tuple(x.shape)}")
     if m == 0:
@@ -162,3 +253,31 @@ def w16a32_linear(
         num_warps=cfg.num_warps, num_stages=cfg.num_stages,
     )  # fmt: skip
     return y.reshape(*lead, n)
+
+
+def _kmajor_linear(
+    x2: torch.Tensor, w: torch.Tensor, bias: torch.Tensor | None, cfg: TileConfig
+) -> torch.Tensor:
+    m, k = x2.shape
+    n = w.shape[0]
+    if cfg.mode == "dequant":
+        return _dequant_linear(x2, w, bias)
+    if cfg.mode not in ("r1", "kdot"):
+        raise ValueError(f"mode {cfg.mode!r} is for row-major weights")
+    if cfg.mode == "r1" and m > cfg.bm:
+        raise ValueError(f"rank-1 config holds {cfg.bm} rows, got {m}")
+    split = _split_k(cfg, m, n, k)
+    per = triton.cdiv(triton.cdiv(k, split), cfg.bk) * cfg.bk
+    split = triton.cdiv(k, per)
+    y = torch.empty(split, m, n, device=x2.device, dtype=torch.float32)
+    _w16a32_kmajor_kernel[(triton.cdiv(n, cfg.bn), triton.cdiv(m, cfg.bm), split)](
+        x2, w, bias if bias is not None else w, y,
+        m, n, k, per,
+        x2.stride(0), w.stride(1), n,
+        HAS_BIAS=bias is not None, RANK1=cfg.mode == "r1", SPLIT=split,
+        BM=cfg.bm, BN=cfg.bn, BK=cfg.bk, num_warps=cfg.num_warps, num_stages=cfg.num_stages,
+    )  # fmt: skip
+    if split == 1:
+        return y[0]
+    out = y.sum(0)
+    return out + bias if bias is not None else out
