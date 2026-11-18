@@ -138,3 +138,23 @@ matters a lot (chapter 01).
 **Break-even length.** The sequence length at which two models cost the same memory per sequence. Qwen3.5-0.8B vs Qwen3-0.6B: ~200 tokens (19.3 MiB fixed state ÷ 100 KiB/token KV saved).
 
 **Sticky CUDA error.** A GPU fault (e.g. an illegal memory access) that poisons the CUDA context: every later GPU call in that process fails too, until the process restarts.
+
+**Host-bound / launch-bound.** The GPU finishes each kernel and waits for the CPU to launch the next one. Step time is set by the number of launches (~30–40 µs each here), not by GPU work (chapter 06).
+
+**Bucket (CUDA graphs).** One recorded graph per batch size (1, 2, 4, 8, 12, 16, 24, 32 ...). A step uses the smallest bucket that fits, and the extra rows are padding.
+
+**Padding row / scratch block / scratch slot.** A padding row is a dummy row added to fill a bucket. Its K/V and DeltaNet state go to one reserved KV block and one reserved state slot that the allocators never hand out, so they can't corrupt a real sequence.
+
+**Graph memory pool.** Private GPU memory holding a CUDA graph's temporary tensors. It stays reserved, so it is measured at startup and subtracted from the KV budget.
+
+**Online softmax.** Computing softmax in one pass over the scores by keeping a running max and running sum, and rescaling earlier partial results when a bigger score appears. The core of FlashAttention.
+
+**Flash-decoding (split context).** Splitting one request's context into partitions processed by separate GPU programs, then merging their partial softmax results. It keeps the GPU busy when there are few requests.
+
+**Split-K.** Splitting a matmul's input dimension (K) across programs and adding the partial sums afterwards. Ember adds them in a fixed order so results are deterministic.
+
+**K-major (transposed) weights.** Storing a weight matrix so that one input feature's weights for all outputs are contiguous. It makes coalesced loads and the rank-1 kernel possible.
+
+**Rank-1 update kernel.** A matmul written as a sum over k of (column x[:, k]) × (row W[k, :]). Pure multiply-adds with no cross-thread reductions; best for 1–4 rows.
+
+**Kernel fusion.** Doing several operations in one kernel so intermediate data stays in registers instead of round-tripping through GPU memory (e.g. the fused DeltaNet decode update).

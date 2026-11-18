@@ -1,0 +1,584 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-18T04:16:25+00:00",
+    "git_sha": "fa835b4f6228b76206ee55634bbcd718e32c45a5",
+    "git_dirty": false,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "args": {
+    "model_dir": "/home/kaushik_sp/models/qwen3.5-0.8b",
+    "iters": 20,
+    "kv_dtype": "float16",
+    "weight_dtype": "float16",
+    "attention": "kernel"
+  },
+  "clocks": {
+    "n_samples": 679,
+    "sm_mhz_min": 300.0,
+    "sm_mhz_median": 1605.0,
+    "sm_mhz_max": 1905.0,
+    "mem_mhz_median": 6000.0,
+    "frac_samples_idle_throttle": 0.3799705449189985
+  },
+  "results": {
+    "decode rows=1 ctx=128": {
+      "phases_ms_mean": {
+        "build": 0.6190220500116084,
+        "forward": 57.177906400011125,
+        "sample": 0.5868573999805449
+      },
+      "phases_ms_min": {
+        "build": 0.4562980000173411,
+        "forward": 47.690375999991375,
+        "sample": 0.38789800009908504
+      },
+      "wall_ms_unsynced": 74.34145089999902,
+      "gpu_busy_ms": 30.81640095000003,
+      "gpu_busy_frac": 0.4145251481767951,
+      "device_ops_per_step": 1676.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_gemv_kernel",
+          "ms": 21.123
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 2.449
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 2.248
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 1.014
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.978
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 0.595
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::(anonymo",
+          "ms": 0.516
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFu",
+          "ms": 0.446
+        }
+      ]
+    },
+    "decode rows=1 ctx=400": {
+      "phases_ms_mean": {
+        "build": 0.5431925500147372,
+        "forward": 62.76086034998798,
+        "sample": 0.4966727000123683
+      },
+      "phases_ms_min": {
+        "build": 0.48349799999414245,
+        "forward": 56.42253500013794,
+        "sample": 0.40929900001174246
+      },
+      "wall_ms_unsynced": 68.94147130000192,
+      "gpu_busy_ms": 23.3136871,
+      "gpu_busy_frac": 0.3381663701163185,
+      "device_ops_per_step": 1676.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_gemv_kernel",
+          "ms": 15.428
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 2.005
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 1.78
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 0.867
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.765
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 0.481
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::(anonymo",
+          "ms": 0.406
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::BinaryFu",
+          "ms": 0.354
+        }
+      ]
+    },
+    "decode rows=4 ctx=128": {
+      "phases_ms_mean": {
+        "build": 0.6918917500229327,
+        "forward": 65.46307414997727,
+        "sample": 0.6246219499757899
+      },
+      "phases_ms_min": {
+        "build": 0.5855970000538946,
+        "forward": 57.63032999993811,
+        "sample": 0.5147980000401731
+      },
+      "wall_ms_unsynced": 60.71394624999584,
+      "gpu_busy_ms": 29.302042000000103,
+      "gpu_busy_frac": 0.4826245666744502,
+      "device_ops_per_step": 1678.95,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_gemv_kernel",
+          "ms": 19.178
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 3.824
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 1.499
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 1.207
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 1.095
+        },
+        {
+          "name": "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long",
+          "ms": 1.032
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.431
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::(anonymo",
+          "ms": 0.202
+        }
+      ]
+    },
+    "decode rows=4 ctx=400": {
+      "phases_ms_mean": {
+        "build": 0.7483714000045438,
+        "forward": 67.21389070000896,
+        "sample": 0.7218666500079962
+      },
+      "phases_ms_min": {
+        "build": 0.6095969999933004,
+        "forward": 58.318027000041184,
+        "sample": 0.5421969999588327
+      },
+      "wall_ms_unsynced": 70.42762505000155,
+      "gpu_busy_ms": 29.50512475000002,
+      "gpu_busy_frac": 0.41894249208392653,
+      "device_ops_per_step": 1679.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_gemv_kernel",
+          "ms": 19.198
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 3.827
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 1.5
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 1.207
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 1.096
+        },
+        {
+          "name": "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long",
+          "ms": 1.033
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.431
+        },
+        {
+          "name": "_paged_decode_kernel",
+          "ms": 0.283
+        }
+      ]
+    },
+    "decode rows=8 ctx=128": {
+      "phases_ms_mean": {
+        "build": 0.952675599990016,
+        "forward": 72.51571025000203,
+        "sample": 1.025515349977013
+      },
+      "phases_ms_min": {
+        "build": 0.7850969998344226,
+        "forward": 63.44720199990661,
+        "sample": 0.751395999941451
+      },
+      "wall_ms_unsynced": 74.53429114999608,
+      "gpu_busy_ms": 51.247573900000084,
+      "gpu_busy_frac": 0.6875704203970655,
+      "device_ops_per_step": 1683.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_gemv_kernel",
+          "ms": 33.351
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 7.019
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 2.778
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 2.27
+        },
+        {
+          "name": "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long",
+          "ms": 1.975
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 1.918
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.468
+        },
+        {
+          "name": "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_c",
+          "ms": 0.293
+        }
+      ]
+    },
+    "decode rows=8 ctx=400": {
+      "phases_ms_mean": {
+        "build": 0.9760705999951824,
+        "forward": 84.34772079999675,
+        "sample": 1.1083947500310387
+      },
+      "phases_ms_min": {
+        "build": 0.840795999920374,
+        "forward": 67.33608500007904,
+        "sample": 0.9259949999886885
+      },
+      "wall_ms_unsynced": 79.32232434999378,
+      "gpu_busy_ms": 51.508951950000025,
+      "gpu_busy_frac": 0.6493626147757238,
+      "device_ops_per_step": 1683.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_gemv_kernel",
+          "ms": 33.276
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 7.017
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 2.779
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 2.267
+        },
+        {
+          "name": "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long",
+          "ms": 1.976
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 1.918
+        },
+        {
+          "name": "_paged_decode_kernel",
+          "ms": 0.539
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.467
+        }
+      ]
+    },
+    "decode rows=13 ctx=128": {
+      "phases_ms_mean": {
+        "build": 1.1814745500146273,
+        "forward": 78.70126554998933,
+        "sample": 1.606887449986516
+      },
+      "phases_ms_min": {
+        "build": 0.954996000018582,
+        "forward": 75.02044800003205,
+        "sample": 1.043094999886307
+      },
+      "wall_ms_unsynced": 83.3021540499999,
+      "gpu_busy_ms": 71.92192545000005,
+      "gpu_busy_frac": 0.8633861425339713,
+      "device_ops_per_step": 1688.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_kernel",
+          "ms": 44.256
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 10.991
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 4.382
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 3.544
+        },
+        {
+          "name": "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long",
+          "ms": 3.187
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 2.975
+        },
+        {
+          "name": "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_c",
+          "ms": 0.621
+        },
+        {
+          "name": "void at::native::reduce_kernel<512, 1, at::native::ReduceOp<float, at:",
+          "ms": 0.483
+        }
+      ]
+    },
+    "decode rows=13 ctx=400": {
+      "phases_ms_mean": {
+        "build": 1.2742938999849684,
+        "forward": 80.9714349999922,
+        "sample": 1.6600572000015745
+      },
+      "phases_ms_min": {
+        "build": 1.0264959998949053,
+        "forward": 75.46344499996849,
+        "sample": 1.1681949999911012
+      },
+      "wall_ms_unsynced": 84.03497054999889,
+      "gpu_busy_ms": 72.90757514999993,
+      "gpu_busy_frac": 0.8675861331637117,
+      "device_ops_per_step": 1688.0,
+      "top_device_ops_ms": [
+        {
+          "name": "_w16a32_kernel",
+          "ms": 44.505
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 11.05
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 4.405
+        },
+        {
+          "name": "void at::native::index_elementwise_kernel<128, 4, at::native::gpu_inde",
+          "ms": 3.562
+        },
+        {
+          "name": "void at::native::vectorized_gather_kernel<16, long>(char*, char*, long",
+          "ms": 3.207
+        },
+        {
+          "name": "void at::native::reduce_kernel<128, 4, at::native::ReduceOp<float, at:",
+          "ms": 2.989
+        },
+        {
+          "name": "_paged_decode_kernel",
+          "ms": 0.891
+        },
+        {
+          "name": "void at::native::(anonymous namespace)::CatArrayBatchedCopy_alignedK_c",
+          "ms": 0.624
+        }
+      ]
+    },
+    "prefill 520": {
+      "phases_ms_mean": {
+        "build": 1.296023800000512,
+        "forward": 422.9754307000121,
+        "sample": 0.9814051499688503
+      },
+      "phases_ms_min": {
+        "build": 0.997696000013093,
+        "forward": 421.72360900008243,
+        "sample": 0.6210970000211091
+      },
+      "wall_ms_unsynced": 425.627490450006,
+      "gpu_busy_ms": 419.14439439999995,
+      "gpu_busy_frac": 0.9847681453959856,
+      "device_ops_per_step": 3901.0,
+      "top_device_ops_ms": [
+        {
+          "name": "volta_sgemm_128x32_tn",
+          "ms": 148.051
+        },
+        {
+          "name": "volta_sgemm_128x64_tn",
+          "ms": 57.628
+        },
+        {
+          "name": "volta_sgemm_128x128_tn",
+          "ms": 46.956
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 40.822
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_k",
+          "ms": 22.294
+        },
+        {
+          "name": "void batch_trsm_left_kernel<float, 64, 4, 3, false, true, true>(cublas",
+          "ms": 20.687
+        },
+        {
+          "name": "volta_sgemm_32x128_tn",
+          "ms": 13.162
+        },
+        {
+          "name": "void at::native::(anonymous namespace)::conv_depthwise2d_forward_kerne",
+          "ms": 9.652
+        }
+      ]
+    },
+    "decode 8x400 + prefill 520": {
+      "phases_ms_mean": {
+        "build": 2.25186399999302,
+        "forward": 454.9706846000163,
+        "sample": 1.5754322500356466
+      },
+      "phases_ms_min": {
+        "build": 1.6198920000078942,
+        "forward": 451.7297750001035,
+        "sample": 1.063895000015691
+      },
+      "wall_ms_unsynced": 458.4855734499911,
+      "gpu_busy_ms": 448.5355344500006,
+      "gpu_busy_frac": 0.9782980325310591,
+      "device_ops_per_step": 4658.0,
+      "top_device_ops_ms": [
+        {
+          "name": "volta_sgemm_128x32_tn",
+          "ms": 147.965
+        },
+        {
+          "name": "volta_sgemm_128x64_tn",
+          "ms": 57.643
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 47.703
+        },
+        {
+          "name": "volta_sgemm_128x128_tn",
+          "ms": 46.826
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_k",
+          "ms": 22.278
+        },
+        {
+          "name": "void batch_trsm_left_kernel<float, 64, 4, 3, false, true, true>(cublas",
+          "ms": 20.617
+        },
+        {
+          "name": "_w16a32_kernel",
+          "ms": 14.561
+        },
+        {
+          "name": "volta_sgemm_32x128_tn",
+          "ms": 13.185
+        }
+      ]
+    },
+    "decode 8x400 + prefill 128": {
+      "phases_ms_mean": {
+        "build": 1.7549869500044224,
+        "forward": 197.68101024999396,
+        "sample": 1.5117279499918368
+      },
+      "phases_ms_min": {
+        "build": 1.2779950000094686,
+        "forward": 191.5078590000121,
+        "sample": 1.0922959997969883
+      },
+      "wall_ms_unsynced": 202.20880724999688,
+      "gpu_busy_ms": 184.86529034999992,
+      "gpu_busy_frac": 0.9142296661759414,
+      "device_ops_per_step": 3620.0,
+      "top_device_ops_ms": [
+        {
+          "name": "volta_sgemm_128x32_tn",
+          "ms": 69.974
+        },
+        {
+          "name": "void magma_sgemmEx_kernel<float, float, float, true, false, 6, 4, 6, 3",
+          "ms": 23.128
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_k",
+          "ms": 21.812
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 2, at::native::gpu_kernel_imp",
+          "ms": 17.062
+        },
+        {
+          "name": "_w16a32_kernel",
+          "ms": 14.242
+        },
+        {
+          "name": "volta_sgemm_128x64_tn",
+          "ms": 5.394
+        },
+        {
+          "name": "void batch_trsm_left_kernel<float, 64, 4, 3, false, true, true>(cublas",
+          "ms": 4.592
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<4, at::native::CUDAFunc",
+          "ms": 4.039
+        }
+      ]
+    }
+  }
+}

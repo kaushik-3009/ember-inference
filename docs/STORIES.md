@@ -334,3 +334,45 @@ interviewer is likely to ask, plus short answers.
     the log less trustworthy.
   - *Why does the hybrid lose on short requests?* Its fixed state costs as much as ~200 tokens
     of dense KV. Below that length, the dense model's per-token KV is cheaper.
+
+## S14. Making decode 5× faster by launching less, then finding the GPU's real bottlenecks
+
+- **Situation.** A Qwen3.5 decode step took 69–96 ms whether it served 1 request or 13. The
+  GPU was idle for up to two-thirds of it. Each step was ~1,750 kernel launches at ~30–40 µs of
+  CPU time each.
+- **Task.** Make decode fast on a 4 GB GPU with no tensor cores, without losing a single
+  golden-test token, and show the effect on real serving, good and bad.
+- **Action.**
+  - **Made the step graph-capturable first.** The old attention built padded tensors whose
+    shape changed every step. I wrote a Triton paged decode-attention kernel that reads block
+    tables directly, with online softmax and a split context so that 1–2 requests still fill
+    the GPU. Measuring showed `tl.dot` padding 2–4 heads up to 16 rows was 1.5–15× *slower*
+    than plain multiply-reduce on this GPU, so I dropped it.
+  - **CUDA graphs per batch-size bucket.** Padding rows write to a reserved scratch KV block
+    and state slot. All inputs go through one pinned host→device copy. The graph memory pool is
+    measured at startup and taken out of the KV budget. One shared output buffer shrank the
+    pool from 164 to 64 MiB.
+  - **Profiled again.** Now the GPU was the bottleneck: the fp16-weight matmul was 35 of 55 ms
+    at 8 rows. Tile tuning gave 1.1×, so I changed the structure instead. K-major weights give
+    a rank-1 kernel for 1–4 rows, `tl.dot` on tiles for 5–32, and deterministic split-K for
+    narrow layers.
+  - **Fused the DeltaNet update** into one kernel that reads and writes each state once, in
+    place.
+  - Ran an interleaved A/B against the pre-M4 code from a git worktree, 3 repeats.
+- **Result (E-15).**
+  - Decode step: **14 ms at 1 request (from 69) and 26 ms at 13 (from 88–91)**. Golden tests
+    stayed 50/50 exact.
+  - Serving: **2.8× chat throughput, 1.5× long-prompt throughput, and 20 ms vs 112 ms per
+    token at light load.**
+  - Reported against it:
+    - The graph pool and scratch reserve cost 33% of the KV pool, so long prompts now preempt.
+    - Light-load chat TTFT p99 got worse (776–1,939 vs 668–726 ms) in bursts, cause still
+      open.
+- **Follow-ups.**
+  - *Why not start by writing faster kernels?* The profile said the GPU was idle. A faster
+    kernel in a launch-bound step changes nothing; M3.5 had already shown that (S11).
+  - *Why is split-K summed in a fixed order?* Atomic adds make fp32 results depend on timing,
+    which would make golden tests flaky.
+  - *What would you do about the TTFT tail?* Profile mixed prompt + decode steps (they're not
+    graphed and dequantize weights per step), then decide between graphing them and a prefill
+    kernel.

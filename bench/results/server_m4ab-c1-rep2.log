@@ -1,0 +1,3 @@
+INFO:ember.engine:profiled activation peak: 406 MiB
+INFO:ember.engine:paged KV: 1728 blocks x 16 tokens (torch.float16) = 324 MiB, 27648 tokens; activations reserved 446 MiB
+INFO:ember.engine:state slots: 32 x 19.3 MiB = 616 MiB (running-seq cap 32)

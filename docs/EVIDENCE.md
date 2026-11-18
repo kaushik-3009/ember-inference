@@ -664,6 +664,149 @@ Common to E-1 through E-4:
     same words). This is a systems comparison, not a quality one.
 - Status: MEASURED, with (e) OPEN.
 
+### E-15: M4 decode kernels + CUDA graphs: Qwen3.5 decode step 69–96 ms → 14–26 ms; serving 2.8× chat and 1.5× long-prompt offline throughput, 5× lower light-load TPOT; light-load chat TTFT p99 got worse
+- Date: 2026-11-18.
+- Commits:
+  - `fa835b4`: M4a paged decode attention.
+  - `a38e86b`: M4b CUDA graphs.
+  - `d538812`: M4c K-major W16A32 and fused DeltaNet decode.
+  - `834f470`: bench harness, adding `src=` worktree configs.
+  - "Before M4" means `0904dab` for profiles and `66d4600` for serving (the E-14 code, run from a
+    git worktree).
+- Hardware/software: as E-1 (GTX 1650 Ti 4 GiB, WSL2, torch 2.11.0+cu128, triton 3.6.0).
+  Clocks not locked.
+- Model / precision: Qwen3.5-0.8B (Qwen3-0.6B where noted), fp16 weights (W16A32), fp16 KV.
+- **(a) Attention microbenchmark.**
+  - Command: `python -m bench.paged_attention` at `fa835b4`.
+  - Raw: `bench/results/paged_attention_20261118T041354Z.json`.
+  - Setup: kernel vs the M3 gather path, per layer, over 1–13 rows and 128–1,000 tokens of
+    context.
+  - Results:
+    - GPU time: **2.4–7.9× lower** with the kernel.
+    - Host time: 150–380 µs vs 455–7,147 µs.
+    - Launches: 3–4 vs 15–17.
+    - Effective bandwidth: 15–101 GB/s.
+- **(b) Decode step profiles.**
+  - Command: `python -m bench.profile_step --model-dir <m> --kv-dtype float16 --weight-dtype
+    float16 [--attention ...] [--cuda-graphs] [--deltanet ...]`, 20 iterations.
+  - Wall time is unsynced host ms per step.
+  - Raw: `bench/results/profile_step_20261118T<time>Z.json`. Every run was on a clean tree.
+
+  Qwen3.5-0.8B, wall ms per step (rows × context tokens):
+
+  | Config (commit, raw time) | 1×128 | 1×400 | 4×128 | 4×400 | 8×128 | 8×400 | 13×128 | 13×400 | prefill 520 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | before M4 (`0904dab`, 034955) | 69.1 | 88.6 | 80.6 | 96.3 | 73.2 | 88.6 | 90.9 | 87.7 | 424.9 |
+  | + kernel attention, no graphs (`fa835b4`, 041625) | 74.3 | 68.9 | 60.7 | 70.4 | 74.5 | 79.3 | 83.3 | 84.0 | 425.6 |
+  | + CUDA graphs (`a38e86b`, 043722) | 15.7 | 15.7 | 32.8 | 33.0 | 55.9 | 56.1 | 74.9 | 75.9 | 424.3 |
+  | + K-major matmul, reference DeltaNet (`d538812`, 060204) | 16.2 | 16.6 | 25.7 | 25.9 | 35.5 | 35.8 | 47.0 | 47.7 | 421.4 |
+  | + fused DeltaNet = all of M4 (`d538812`, 055954) | **14.0** | **13.9** | **18.3** | **18.5** | **21.9** | **21.9** | **25.1** | **26.0** | 416.2 |
+
+  - **GPU busy fraction:**
+    - Before M4 the GPU was busy 32–87% of the step; with graphs, 91–98%.
+    - The 141% at 1×128 in 055954 (and 108% in 060204) is a profiler artifact: graph-replayed
+      kernel time is counted past the unsynced wall window. It is not a real number.
+  - **Qwen3-0.6B:**
+    - With graphs (`a38e86b`, 043932): 11.9 / 11.9 / 21.5 / 22.9 / 33.7 / 35.8 / 43.6 / 47.7.
+    - All of M4 (`d538812`, 060413): **12.9 / 12.9 / 15.9 / 17.3 / 18.2 / 20.4 / 20.3 /
+      24.1**; prefill 520 takes 354.6 ms.
+    - The no-graph Qwen3 runs (044258 reference, 044552 kernel) had a noisy host: the
+      reference ranged 96–158 ms per step, with the GPU as little as 34% busy. They are not
+      used as a Qwen3 baseline.
+- **(c) K-major W16A32 sweep.**
+  - Command: `python -m bench.w16a32_kmajor`.
+  - Raw: `bench/results/w16a32_kmajor_20261118T053253Z.json` (M = 1, 8) and `..054552Z.json`
+    (the other M values).
+  - What is measured: GPU time of all linears in one Qwen3.5 decode step (each shape × its uses
+    per step), in ms.
+
+  | M (rows) | row-major M3.5 kernel | best single K-major config | roofline |
+  |---|---|---|---|
+  | 1 | 9.86 | 11.45 (best per shape 9.76) | 8.35 |
+  | 2 | 13.18 | 12.74 | 8.35 |
+  | 4 | 21.32 | 14.28 | 8.35 |
+  | 8 | 36.97 | **17.79** | 8.35 |
+  | 12 | 45.25 | 16.35 | 8.35 |
+  | 16 | 48.52 | 18.60 | 8.35 |
+  | 24 | 66.04 | 24.96 | 10.94 |
+  | 32 | 66.63 | **25.92** | 14.58 |
+
+  `default_kmajor_config` encodes the per-M winners. At M ≤ 2 it picks a different config for
+  the very wide lm_head (248,320 outputs), which tracks the best-per-shape figure at M = 1
+  rather than the single-config one.
+- **(d) Fused DeltaNet ablation.**
+  - Source: rows 4 and 5 of the (b) table, same commit, `--deltanet reference` vs `kernel`.
+  - Wall ms per step:
+    - 8 rows: 35.5 → 21.9.
+    - 13 rows: 47.0 → 25.1.
+    - 1 row: 16.2 → 14.0.
+- **(e) Serving A/B.**
+  - Command, at `834f470`: `scripts/bench_repeat.sh m4ab 3 inf 0.5 -- "model=qwen3.5-0.8b
+    src=$HOME/ember-m35" -- "model=qwen3.5-0.8b"`.
+  - Configs: c1 = pre-M4 (`66d4600`, from a worktree); c2 = M4.
+  - Both used default flags (`--max-batch-size 8 --max-model-len 1024`), 32 requests per run,
+    interleaved c1 c2 c1 c2 ...
+  - **All 24 runs: 32/32 requests succeeded.**
+  - Raw: `bench/results/loadgen_m4ab-c{1,2}-rep{1,2,3}_*.json`, `metrics_m4ab-*.tsv`,
+    `server_m4ab-*.log`.
+  - Values are median [min..max] of 3 runs.
+
+  | Workload | Metric | before M4 | M4 |
+  |---|---|---|---|
+  | chat, offline | throughput tok/s | 131.3 [125.5..134.8] | **372.8** [334.2..373.2] (2.8×) |
+  | | TTFT p99 ms | 4,954 | **4,051** |
+  | | TPOT p50 ms | 160.2 | **52.2** |
+  | chat, 0.5 req/s | TTFT p50 ms | 299.5 | **223.0** |
+  | | TTFT p99 ms | **694.0** [667.8..726.5] | 1,001.7 [776.3..1,939.3] |
+  | | TPOT p50 ms | 111.5 [103.1..113.6] | **19.7** [18.5..21.5] |
+  | | TPOT p99 ms | 126.4 | **40.1** [26.2..73.0] |
+  | long, offline | throughput tok/s | 82.0 [81.6..82.6] | **125.5** [123.2..127.1] (1.53×) |
+  | | TTFT p99 ms | 15,478 | **13,375** |
+  | | TPOT p50 ms | 245.2 | **141.0** |
+  | | peak KV use; preemptions per run | **0.67; 0/0/0** | 1.00; 1/0/1 |
+  | long, 0.5 req/s | TTFT p50 / p99 ms | 501.8 / 1,309.8 | 443.0 / 1,327.6 |
+  | | TPOT p50 ms | 114.6 | **21.3** |
+  | | TPOT p99 ms | 140.8 [136.9..155.8] | **44.8** [44.2..72.2] |
+
+  - **Memory cost of M4.**
+    - KV pool, from the server logs: before M4, 1,728 KV blocks (27,648 tokens). With M4,
+      **1,157 blocks (18,512 tokens), 33% fewer**.
+    - Why it shrank: the CUDA graph pool (92 MiB, measured at startup) and the scratch block
+      and slot come out of the KV budget.
+    - Effect on long prompts: M4 now fills its KV pool (peak 1.00) and preempted in 2 of 3
+      runs. Before M4 the pool peaked at 0.67.
+    - M4 still gets 1.53× the long-prompt throughput, but KV capacity is now the long-prompt
+      limit.
+  - **Regression: chat TTFT p99 at 0.5 req/s.** Per-request TTFTs show a burst of slow
+    requests, not a general shift:
+    - In M4 rep 1, four requests (the 5th, 6th, 10th and 11th) waited 1.25–1.48 s, which made
+      that run's p99 1,939 ms.
+    - Reps 2 and 3 had p99 1,002 and 776 ms. That is still above every pre-M4 run (668–726 ms).
+    - The median TTFT improved.
+    - **The cause is not identified.** Two unmeasured candidates: steps that mix a prompt with
+      decode rows are not graphed, and the prompt path now converts each K-major weight back to
+      fp32 on every step (M > 32). Listed under Pending runs.
+  - **E-14(e) update.**
+    - 24 more Qwen3.5 serving runs, 12 of them on the E-14 code, had no engine failure.
+    - The c1 runs also give 3 clean repeats of the pre-M4 Qwen3.5 numbers.
+    - E-14(e) stays open.
+- **Correctness at `d538812`.** The golden suite passed 121 tests:
+  - Qwen3 fp32: 50/50, both with a roomy pool and a tight one (7 preemptions).
+  - Qwen3 fp16 KV: 49/50, the same exempted tie as before M4.
+  - Qwen3.5 fp32: 50/50 roomy, and tight with 23 preemptions.
+  - W16A32 + fp16 KV: 50/50.
+  - Unit and kernel tests: 222 passed.
+- Limitations:
+  - (c) ran at `a38e86b` with the K-major kernel not yet committed (`git_dirty: true`). The
+    kernel later committed in `d538812` is the one measured. The (b) profiles and (e) serving
+    runs are on clean commits.
+  - Profile wall times are unsynced host times over 20 iterations. Busy fractions over 100% are
+    artifacts (see b).
+  - The graph pool size (92 MiB for Qwen3.5) comes from the c2 server log, with 8 running rows
+    and 32 state slots. Other configs give other sizes.
+  - Prefill is unchanged by M4: prefill 520 stays at about 416–425 ms throughout.
+- Status: MEASURED. The light-load chat TTFT p99 regression is OPEN.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -673,7 +816,9 @@ Common to E-1 through E-4:
 | Profiles explaining vLLM's ~200 ms TPOT and llama.cpp's prefill rate | Nsight / torch profiler | — | PENDING |
 | Profile of the M3 TPOT regression (decode rows vs prefill-in-step) | torch profiler | `python -m bench.profile_step` + `EMBER_STEP_TRACE` | DONE → E-11 |
 | Repeat runs of E-10 for variance (≥3 per point; long @0.5 has 3 runs, see E-11) | time only | `ENGINES=ember scripts/bench_compare.sh m3-rep` | PENDING |
-| W16A32 launch-overhead fix: CUDA-graph the decode step and re-run the E-12 A/B | time only | M4 | PENDING |
-| Explain E-14(e): Qwen3.5 engine failure in 1 of 6 serving runs (sticky; not reproduced) | an occurrence with the new logging | `scripts/bench_repeat.sh hyb 3 inf 0.5 -- "model=qwen3.5-0.8b"`; look for `bench/results/server_*_FAILED.log` | OPEN |
-| Third clean Qwen3.5 serving repeat for E-14(c) | idle machine | as above, then re-summarise | PENDING |
-| Profile Qwen3.5 TTFT at light load (per-prompt DeltaNet prefill loop?) | torch profiler | `python -m bench.profile_step` (needs a Qwen3.5 mode) | PENDING |
+| W16A32 launch-overhead fix: CUDA-graph the decode step and re-run the E-12 A/B | time only | M4 | DONE → E-15 (graphs + K-major; Qwen3.5 serving A/B) |
+| Explain E-14(e): Qwen3.5 engine failure in 1 of 6 serving runs (sticky; not reproduced) | an occurrence with the new logging | `scripts/bench_repeat.sh hyb 3 inf 0.5 -- "model=qwen3.5-0.8b"`; look for `bench/results/server_*_FAILED.log` | OPEN (24 more runs in E-15(e), no failure) |
+| Third clean Qwen3.5 serving repeat for E-14(c) | idle machine | as above, then re-summarise | DONE → E-15(e) c1: 3/3 clean runs of the E-14 code |
+| Profile Qwen3.5 TTFT at light load (per-prompt DeltaNet prefill loop?) | torch profiler | `python -m bench.profile_step` (Qwen3.5 mode added in `0904dab`) | PENDING |
+| Explain E-15(e): M4 chat TTFT p99 at 0.5 req/s above pre-M4 (bursty: 776–1,939 ms vs 668–726) | profile of mixed prompt + decode steps | `python -m bench.profile_step` ("8x400 + prefill 128" case) plus a per-step trace during chat at 0.5 req/s | OPEN |
+| M4 prefill kernels (flash-style prefill attention, chunked DeltaNet prefill) | implementation | M4 | PENDING |

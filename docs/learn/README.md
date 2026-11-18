@@ -10,6 +10,8 @@ to know anything about inference engines to start; each chapter builds on the pr
 | [02 — M1: A correct forward pass](02-m1-forward-pass.md) | Building the model from scratch and proving it matches Hugging Face exactly |
 | [03 — M2: Serving](03-m2-serving.md) | Batching, sampling, the HTTP API, and the first race against vLLM and llama.cpp |
 | [04 — M3: Paged KV cache and continuous batching](04-m3-paged-kv-continuous-batching.md) | Memory pages for the KV cache, a scheduler that lets requests join every step, preemption, and why long prompts didn't get faster |
+| [05 — M3.5: fp16 weights and Qwen3.5](05-m3.5-fp16-weights-and-qwen3.5.md) | Storing weights in half precision with a custom kernel, why a faster kernel made steps slower, and serving a hybrid DeltaNet model |
+| [06 — M4: Kernels and CUDA graphs](06-m4-kernels-and-cuda-graphs.md) | A paged attention kernel, recording the decode step as a CUDA graph, transposed weights for faster matmuls, a fused DeltaNet update, and what it all did to serving |
 | [Glossary](glossary.md) | Every term in one place |
 | [Interview stories](../STORIES.md) | The problems we hit and how we solved them, written to retell in an interview |
 
