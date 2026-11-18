@@ -32,6 +32,7 @@ from torch.autograd import DeviceType  # type: ignore[attr-defined]
 from torch.profiler import ProfilerActivity, profile
 
 from bench.envinfo import ClockSampler, write_result
+from ember.engine.cuda_graphs import DecodeGraphs
 from ember.kv.paged import SeqChunk, build_step_inputs
 from ember.model.qwen3 import Qwen3Model
 from ember.model.registry import load_model
@@ -59,6 +60,7 @@ def run_shape(
     iters: int,
     states_pool: Any = None,
     decode_kernel: bool = False,
+    graphs: DecodeGraphs | None = None,
 ) -> dict[str, Any]:
     dev = model.device
     nb_per = -(-max(a + n for a, n in chunks_spec) // BS)
@@ -70,13 +72,27 @@ def run_shape(
     ]  # fmt: skip
     states = [SamplerState.create(SamplingParams(temperature=0), dev) for _ in chunks]
     seen = [[1]] * len(chunks)
+    graphed = graphs is not None and graphs.eligible(chunks)
+
+    def run_forward(inp: Any) -> torch.Tensor:
+        if graphed:
+            assert graphs is not None
+            return graphs.run(chunks)  # fills the static inputs itself: "build" is inside
+        out: torch.Tensor = model.forward_paged(inp, kv, states_pool)
+        return out
+
+    def build() -> Any:
+        return None if graphed else build_step_inputs(chunks, BS, dev, 8192, decode_kernel)
+
+    def forward() -> torch.Tensor:
+        return run_forward(build())
 
     def step(times: dict[str, list[float]] | None) -> None:
         t0 = time.perf_counter()
-        inp = build_step_inputs(chunks, BS, dev, 8192, decode_kernel)
+        inp = build()
         torch.cuda.synchronize()
         t1 = time.perf_counter()
-        logits = model.forward_paged(inp, kv, states_pool)
+        logits = run_forward(inp)
         torch.cuda.synchronize()
         t2 = time.perf_counter()
         sample(logits, states, seen).tolist()
@@ -94,13 +110,16 @@ def run_shape(
 
     # Unsynchronized, as the engine runs it (only .tolist() syncs).
     def free_step() -> None:
-        inp = build_step_inputs(chunks, BS, dev, 8192, decode_kernel)
-        sample(model.forward_paged(inp, kv, states_pool), states, seen).tolist()
+        sample(forward(), states, seen).tolist()
 
-    return {
-        "phases_ms_mean": {k: statistics.fmean(v) for k, v in times.items()},
-        "phases_ms_min": {k: min(v) for k, v in times.items()},
-    } | measure(free_step, iters)
+    return (
+        {"cuda_graph": graphed}
+        | {
+            "phases_ms_mean": {k: statistics.fmean(v) for k, v in times.items()},
+            "phases_ms_min": {k: min(v) for k, v in times.items()},
+        }
+        | measure(free_step, iters)
+    )
 
 
 def measure(free_step: Callable[[], None], iters: int) -> dict[str, Any]:
@@ -160,18 +179,23 @@ def main() -> None:
     ap.add_argument("--kv-dtype", choices=["float16", "float32"], default="float16")
     ap.add_argument("--weight-dtype", choices=["float16", "float32"], default="float16")
     ap.add_argument("--attention", choices=["kernel", "reference"], default="kernel")
+    ap.add_argument("--cuda-graphs", action="store_true", help="replay decode-only shapes")
     a = ap.parse_args()
     model = load_model(
         a.model_dir, "cuda", torch.float32, weight_dtype=getattr(torch, a.weight_dtype)
     )
     kv_dtype = getattr(torch, a.kv_dtype)
     max_ctx = 600
-    kv = model.new_paged_kv_cache(14 * (-(-max_ctx // BS)), BS, kv_dtype)  # 14 rows' worth
-    states_pool = model.new_state_pool(14)  # None for the dense model
+    nb = 14 * (-(-max_ctx // BS))  # 14 rows' worth; +1 scratch block / slot for graph padding
+    kv = model.new_paged_kv_cache(nb + 1, BS, kv_dtype)
+    states_pool = model.new_state_pool(15)  # None for the dense model
+    graphs = None
+    if a.cuda_graphs:
+        graphs = DecodeGraphs(model, kv, states_pool, BS, max_ctx, 13, nb, 14)
     results = {}
     with ClockSampler() as clocks:
         for name, spec in shapes(max_ctx):
-            r = run_shape(model, kv, spec, a.iters, states_pool, a.attention == "kernel")
+            r = run_shape(model, kv, spec, a.iters, states_pool, a.attention == "kernel", graphs)
             results[name] = r
             ph = r["phases_ms_mean"]
             print(
@@ -180,7 +204,7 @@ def main() -> None:
                 f"gpu {r['gpu_busy_ms']:6.1f} ({r['gpu_busy_frac']:.0%})  "
                 f"ops {r['device_ops_per_step']:.0f}"
             )
-        del kv, states_pool
+        del kv, states_pool, graphs
         torch.cuda.empty_cache()
         static_rows = (1, 8) if isinstance(model, Qwen3Model) else ()  # M2 path: Qwen3 only
         for rows in static_rows:

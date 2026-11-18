@@ -22,8 +22,8 @@ VOCAB = 256
 LAYERS = ["linear_attention", "linear_attention", "full_attention", "linear_attention"]
 
 
-@pytest.fixture(scope="module")
-def tiny_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def make_tiny_dir(out: Path) -> Path:
+    """Save a tiny random Qwen3.5 (HF) checkpoint into `out`."""
     cfg = transformers.Qwen3_5TextConfig(
         vocab_size=VOCAB, hidden_size=64, intermediate_size=96, num_hidden_layers=len(LAYERS),
         layer_types=LAYERS, num_attention_heads=4, num_key_value_heads=2, head_dim=32,
@@ -40,9 +40,13 @@ def tiny_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
         for name, p in hf.named_parameters():
             if "norm" in name:
                 p.add_(0.1 * torch.randn_like(p))
-    out = tmp_path_factory.mktemp("tiny_qwen3_5")
     hf.save_pretrained(out)
     return out
+
+
+@pytest.fixture(scope="module")
+def tiny_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return make_tiny_dir(tmp_path_factory.mktemp("tiny_qwen3_5"))
 
 
 @pytest.fixture(scope="module")

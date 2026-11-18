@@ -78,8 +78,8 @@ class DecodeAttn:
     kernel reads each row's K/V through its block table on the device."""
 
     token_index: torch.Tensor  # [D] flat token index of each decode row
-    block_tables: torch.Tensor  # [D, W] int32 block ids (columns past a row's length unused)
-    context_lens: torch.Tensor  # [D] int32 tokens visible to the row, its new one included
+    block_tables: torch.Tensor  # [D, W] int32/int64 block ids (columns past a row's length unused)
+    context_lens: torch.Tensor  # [D] int32/int64 tokens visible to the row, new one included
 
 
 @dataclass

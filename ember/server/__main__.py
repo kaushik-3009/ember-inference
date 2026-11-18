@@ -51,6 +51,10 @@ def main() -> None:
         "--attention", choices=["auto", "kernel", "reference"], default="auto",
         help="decode attention: Triton paged kernel (auto on CUDA) or the M3 gather reference",
     )  # fmt: skip
+    ap.add_argument(
+        "--cuda-graphs", choices=["auto", "on", "off"], default="auto",
+        help="replay pure-decode steps from CUDA graphs (auto: on with the attention kernel)",
+    )  # fmt: skip
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
 
@@ -70,6 +74,7 @@ def main() -> None:
             max_num_batched_tokens=args.max_num_batched_tokens, block_size=args.block_size,
             kv_dtype=KV_DTYPES[args.kv_dtype], num_blocks=args.num_blocks,
             num_state_slots=args.num_state_slots, attention=args.attention,
+            cuda_graphs={"auto": None, "on": True, "off": False}[args.cuda_graphs],
         )  # fmt: skip
     engine.start()
     app = create_app(engine, args.served_model_name or model_dir.name, args.max_concurrency)

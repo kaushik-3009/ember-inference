@@ -20,6 +20,7 @@ from typing import Any, TextIO
 import torch
 
 from ember.engine.base import EngineBase, Seq, log
+from ember.engine.cuda_graphs import DecodeGraphs
 from ember.engine.scheduler import SchedSeq, Scheduler, StepPlan, blocks_for
 from ember.kv.allocator import BlockAllocator
 from ember.kv.paged import SeqChunk, build_step_inputs
@@ -52,6 +53,7 @@ class ContinuousBatchEngine(EngineBase):
         max_group_row_tokens: int = 8192,
         num_state_slots: int | None = None,
         attention: str = "auto",
+        cuda_graphs: bool | None = None,
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
         self.model: PagedModel = model
@@ -63,6 +65,11 @@ class ContinuousBatchEngine(EngineBase):
         self.decode_kernel = attention == "kernel" or (
             attention == "auto" and model.device.type == "cuda"
         )
+        # CUDA graphs for pure-decode steps (M4): default on wherever the decode kernel runs.
+        if cuda_graphs and not self.decode_kernel:
+            raise ValueError("CUDA graphs need the paged decode-attention kernel (CUDA)")
+        self.use_graphs = self.decode_kernel if cuda_graphs is None else cuda_graphs
+        self.graph_pool_bytes = 0
         self.block_size = block_size
         self.max_num_seqs = max_num_seqs
         self.max_num_batched_tokens = max_num_batched_tokens or max_model_len
@@ -78,6 +85,8 @@ class ContinuousBatchEngine(EngineBase):
             budget = memory_budget_bytes or self._default_budget()
             self.activation_reserved = self.profile_activation_bytes()
             avail = budget - self.activation_reserved
+            if self.use_graphs:  # one scratch KV block + one scratch state slot for padding
+                avail -= self.block_bytes + self.slot_bytes
             if self.slot_bytes:
                 if num_state_slots is None:
                     fit = (avail - min_blocks * self.block_bytes) // self.slot_bytes
@@ -92,7 +101,10 @@ class ContinuousBatchEngine(EngineBase):
                 f"{min_blocks}. Lower max_model_len/max_num_batched_tokens or use fp16 KV."
             )
         self.num_blocks = int(num_blocks)
-        self.kv = model.new_paged_kv_cache(self.num_blocks, block_size, self.kv_dtype)
+        # With CUDA graphs, block `num_blocks` and state slot `num_state_slots` are scratch
+        # space for padding rows, outside the allocators' ranges.
+        extra = 1 if self.use_graphs else 0
+        self.kv = model.new_paged_kv_cache(self.num_blocks + extra, block_size, self.kv_dtype)
         self.allocator = BlockAllocator(self.num_blocks)
         self.slots: SlotAllocator | None = None
         self.num_state_slots = 0
@@ -102,11 +114,19 @@ class ContinuousBatchEngine(EngineBase):
                 raise ValueError("no DeltaNet state slot fits in the memory budget")
             self.num_state_slots = num_state_slots
             self.slots = SlotAllocator(num_state_slots)
-        self.states = model.new_state_pool(self.num_state_slots) if self.slot_bytes else None
+        self.states = (
+            model.new_state_pool(self.num_state_slots + extra) if self.slot_bytes else None
+        )
         self.scheduler = Scheduler(
             self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len,
             slots=self.slots,
         )  # fmt: skip
+        self.graphs: DecodeGraphs | None = None
+        if self.use_graphs:
+            self.graphs = DecodeGraphs(
+                model, self.kv, self.states, block_size, max_model_len,
+                self.scheduler.max_num_seqs, self.num_blocks, self.num_state_slots,
+            )  # fmt: skip
         self.debug_checks = False  # tests turn this on: scheduler invariants after every step
         # Optional per-step trace for profiling (EMBER_STEP_TRACE=path.tsv): host-side phase
         # times without extra syncs, so tracing does not change the timing it measures.
@@ -122,7 +142,11 @@ class ContinuousBatchEngine(EngineBase):
             self.num_blocks, block_size, self.kv_dtype, self.kv.num_bytes() / 2**20,
             self.num_blocks * block_size, self.activation_reserved / 2**20,
         )  # fmt: skip
-        log.info("decode attention: %s", "paged kernel" if self.decode_kernel else "reference")
+        log.info(
+            "decode attention: %s; CUDA graphs: %s (pool reserved %.0f MiB)",
+            "paged kernel" if self.decode_kernel else "reference",
+            "on" if self.use_graphs else "off", self.graph_pool_bytes / 2**20,
+        )  # fmt: skip
         if self.states is not None:
             log.info(
                 "state slots: %d x %.1f MiB = %.0f MiB (running-seq cap %d)",
@@ -173,10 +197,25 @@ class ContinuousBatchEngine(EngineBase):
             del inp, logits
         torch.cuda.synchronize(dev)
         peak = torch.cuda.max_memory_allocated(dev) - base
+        if self.use_graphs:
+            # The graphs' private pool stays reserved next to the eager steps' activations:
+            # capture them once against the scratch pool to measure it.
+            torch.cuda.empty_cache()
+            reserved = torch.cuda.memory_reserved(dev)
+            graphs = DecodeGraphs(
+                self.model, scratch, scratch_states, bs, self.max_model_len, self.max_num_seqs,
+                scratch_block=0, scratch_slot=0,
+            )  # fmt: skip
+            torch.cuda.empty_cache()
+            self.graph_pool_bytes = torch.cuda.memory_reserved(dev) - reserved
+            del graphs
         del scratch, scratch_states
         torch.cuda.empty_cache()
-        log.info("profiled activation peak: %.0f MiB", peak / 2**20)
-        return int(peak * 1.1)
+        log.info(
+            "profiled activation peak: %.0f MiB; CUDA graph pool %.0f MiB",
+            peak / 2**20, self.graph_pool_bytes / 2**20,
+        )  # fmt: skip
+        return int(peak * 1.1) + self.graph_pool_bytes
 
     def activation_bytes(self) -> int:
         """Analytic worst-case transient memory of one step (fp32 compute), excluding the KV
@@ -265,11 +304,15 @@ class ContinuousBatchEngine(EngineBase):
 
     def step(self, plan: StepPlan) -> None:
         t0 = time.monotonic()
-        inp = build_step_inputs(
-            plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens,
-            self.decode_kernel,
-        )  # fmt: skip
-        logits = self.model.forward_paged(inp, self.kv, self.states)
+        if self.graphs is not None and self.graphs.eligible(plan.chunks):
+            logits = self.graphs.run(plan.chunks)
+            self.metrics.graph_steps_total += 1
+        else:
+            inp = build_step_inputs(
+                plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens,
+                self.decode_kernel,
+            )  # fmt: skip
+            logits = self.model.forward_paged(inp, self.kv, self.states)
         self.scheduler.on_step_done(plan)
         sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]
         seqs: list[Seq] = [ss.payload for ss in sampled]
