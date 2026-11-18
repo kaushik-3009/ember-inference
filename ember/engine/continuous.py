@@ -51,9 +51,18 @@ class ContinuousBatchEngine(EngineBase):
         memory_budget_bytes: int | None = None,
         max_group_row_tokens: int = 8192,
         num_state_slots: int | None = None,
+        attention: str = "auto",
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
         self.model: PagedModel = model
+        # Decode attention (M4): the Triton paged kernel on CUDA, else the M3 gather reference.
+        if attention not in ("auto", "kernel", "reference"):
+            raise ValueError(f"attention must be auto, kernel or reference, not {attention!r}")
+        if attention == "kernel" and model.device.type != "cuda":
+            raise ValueError("the paged decode-attention kernel needs CUDA")
+        self.decode_kernel = attention == "kernel" or (
+            attention == "auto" and model.device.type == "cuda"
+        )
         self.block_size = block_size
         self.max_num_seqs = max_num_seqs
         self.max_num_batched_tokens = max_num_batched_tokens or max_model_len
@@ -113,6 +122,7 @@ class ContinuousBatchEngine(EngineBase):
             self.num_blocks, block_size, self.kv_dtype, self.kv.num_bytes() / 2**20,
             self.num_blocks * block_size, self.activation_reserved / 2**20,
         )  # fmt: skip
+        log.info("decode attention: %s", "paged kernel" if self.decode_kernel else "reference")
         if self.states is not None:
             log.info(
                 "state slots: %d x %.1f MiB = %.0f MiB (running-seq cap %d)",
@@ -155,7 +165,7 @@ class ContinuousBatchEngine(EngineBase):
         base = torch.cuda.memory_allocated(dev)
         torch.cuda.reset_peak_memory_stats(dev)
         for chunks in steps:
-            inp = build_step_inputs(chunks, bs, dev, self.max_group_row_tokens)
+            inp = build_step_inputs(chunks, bs, dev, self.max_group_row_tokens, self.decode_kernel)
             logits = self.model.forward_paged(inp, scratch, scratch_states)
             sp = SamplingParams(temperature=1.0, top_p=0.9, top_k=50)
             states = [SamplerState.create(sp, dev) for _ in range(logits.shape[0])]
@@ -256,8 +266,9 @@ class ContinuousBatchEngine(EngineBase):
     def step(self, plan: StepPlan) -> None:
         t0 = time.monotonic()
         inp = build_step_inputs(
-            plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens
-        )
+            plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens,
+            self.decode_kernel,
+        )  # fmt: skip
         logits = self.model.forward_paged(inp, self.kv, self.states)
         self.scheduler.on_step_done(plan)
         sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]

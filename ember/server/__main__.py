@@ -47,6 +47,10 @@ def main() -> None:
         "--num-state-slots", type=int, default=None,
         help="hybrid models: DeltaNet state slots (default: max-num-seqs if it fits)",
     )  # fmt: skip
+    ap.add_argument(
+        "--attention", choices=["auto", "kernel", "reference"], default="auto",
+        help="decode attention: Triton paged kernel (auto on CUDA) or the M3 gather reference",
+    )  # fmt: skip
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
 
@@ -65,7 +69,7 @@ def main() -> None:
             model, tok, max_model_len=args.max_model_len, max_num_seqs=args.max_num_seqs,
             max_num_batched_tokens=args.max_num_batched_tokens, block_size=args.block_size,
             kv_dtype=KV_DTYPES[args.kv_dtype], num_blocks=args.num_blocks,
-            num_state_slots=args.num_state_slots,
+            num_state_slots=args.num_state_slots, attention=args.attention,
         )  # fmt: skip
     engine.start()
     app = create_app(engine, args.served_model_name or model_dir.name, args.max_concurrency)

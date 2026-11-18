@@ -53,7 +53,12 @@ def shapes(max_ctx: int) -> list[tuple[str, list[tuple[int, int]]]]:
 
 
 def run_shape(
-    model: Any, kv: Any, chunks_spec: list[tuple[int, int]], iters: int, states_pool: Any = None
+    model: Any,
+    kv: Any,
+    chunks_spec: list[tuple[int, int]],
+    iters: int,
+    states_pool: Any = None,
+    decode_kernel: bool = False,
 ) -> dict[str, Any]:
     dev = model.device
     nb_per = -(-max(a + n for a, n in chunks_spec) // BS)
@@ -68,7 +73,7 @@ def run_shape(
 
     def step(times: dict[str, list[float]] | None) -> None:
         t0 = time.perf_counter()
-        inp = build_step_inputs(chunks, BS, dev, 8192)
+        inp = build_step_inputs(chunks, BS, dev, 8192, decode_kernel)
         torch.cuda.synchronize()
         t1 = time.perf_counter()
         logits = model.forward_paged(inp, kv, states_pool)
@@ -89,7 +94,7 @@ def run_shape(
 
     # Unsynchronized, as the engine runs it (only .tolist() syncs).
     def free_step() -> None:
-        inp = build_step_inputs(chunks, BS, dev, 8192)
+        inp = build_step_inputs(chunks, BS, dev, 8192, decode_kernel)
         sample(model.forward_paged(inp, kv, states_pool), states, seen).tolist()
 
     return {
@@ -154,6 +159,7 @@ def main() -> None:
     ap.add_argument("--iters", type=int, default=20)
     ap.add_argument("--kv-dtype", choices=["float16", "float32"], default="float16")
     ap.add_argument("--weight-dtype", choices=["float16", "float32"], default="float16")
+    ap.add_argument("--attention", choices=["kernel", "reference"], default="kernel")
     a = ap.parse_args()
     model = load_model(
         a.model_dir, "cuda", torch.float32, weight_dtype=getattr(torch, a.weight_dtype)
@@ -165,7 +171,7 @@ def main() -> None:
     results = {}
     with ClockSampler() as clocks:
         for name, spec in shapes(max_ctx):
-            r = run_shape(model, kv, spec, a.iters, states_pool)
+            r = run_shape(model, kv, spec, a.iters, states_pool, a.attention == "kernel")
             results[name] = r
             ph = r["phases_ms_mean"]
             print(

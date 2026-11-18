@@ -73,6 +73,16 @@ class AttnGroup:
 
 
 @dataclass
+class DecodeAttn:
+    """Decode rows for the paged decode-attention kernel (M4): no gather, no padded grid. The
+    kernel reads each row's K/V through its block table on the device."""
+
+    token_index: torch.Tensor  # [D] flat token index of each decode row
+    block_tables: torch.Tensor  # [D, W] int32 block ids (columns past a row's length unused)
+    context_lens: torch.Tensor  # [D] int32 tokens visible to the row, its new one included
+
+
+@dataclass
 class StepInputs:
     input_ids: torch.Tensor  # [N] all new tokens of the step, chunk after chunk
     positions: torch.Tensor  # [N] absolute positions (I5)
@@ -81,6 +91,8 @@ class StepInputs:
     groups: list[AttnGroup]
     num_tokens: int
     state: StateInputs | None = None  # hybrid models only (chunks carry a state_slot)
+    decode: DecodeAttn | None = None  # decode rows, when the attention kernel handles them
+    block_size: int = 16
 
 
 @dataclass
@@ -134,10 +146,12 @@ def build_step_inputs(
     block_size: int,
     device: torch.device | str,
     max_group_row_tokens: int = 1 << 30,
+    decode_kernel: bool = False,
 ) -> StepInputs:
     """`max_group_row_tokens` caps rows * padded context per decode group, which bounds the
     transient memory of the reference gather path (rows are sorted by context length first so
-    each group pads little)."""
+    each group pads little). `decode_kernel=True` sends the decode rows to the paged
+    decode-attention kernel instead (CUDA only); prefills always use the gather path."""
     if not chunks:
         raise ValueError("empty step")
     ids: list[int] = []
@@ -164,7 +178,10 @@ def build_step_inputs(
     )
     groups: list[AttnGroup] = []
     cur: list[tuple[int, SeqChunk]] = []
-    for item in decode:  # ascending context length: the last row of a group is its longest
+    decode_attn = _decode_attn(decode, offsets, device) if decode_kernel and decode else None
+    for item in (
+        [] if decode_attn is not None else decode
+    ):  # ascending context length: the last row of a group is its longest
         if cur and (len(cur) + 1) * (item[1].start + 1) > max_group_row_tokens:
             groups.append(_group(cur, offsets, block_size))
             cur = []
@@ -190,6 +207,24 @@ def build_step_inputs(
         groups=groups,
         num_tokens=len(ids),
         state=state,
+        decode=decode_attn,
+        block_size=block_size,
+    )
+
+
+def _decode_attn(
+    decode: Sequence[tuple[int, SeqChunk]], offsets: list[int], device: torch.device | str
+) -> DecodeAttn:
+    width = max(len(c.block_table) for _, c in decode)
+    tables = torch.zeros(len(decode), width, dtype=torch.int32)
+    for r, (_, c) in enumerate(decode):
+        tables[r, : len(c.block_table)] = torch.tensor(list(c.block_table), dtype=torch.int32)
+    idx = torch.tensor([offsets[i] for i, _ in decode], dtype=torch.long)
+    lens = torch.tensor([c.start + 1 for _, c in decode], dtype=torch.int32)
+    return DecodeAttn(
+        idx.to(device, non_blocking=True),
+        tables.to(device, non_blocking=True),
+        lens.to(device, non_blocking=True),
     )
 
 
@@ -223,10 +258,18 @@ def paged_attention(
 
     Per group (all decode rows together, each prefill alone): queries are scattered into a
     padded grid and each row's context is gathered from the pool through its block table
-    (M4 replaces the gather with a kernel). q: [N, H, D], with this step's K/V already written
+    (decode rows go to the M4 kernel when `inp.decode` is set). q: [N, H, D], with this step's K/V already written
     to layer `layer` of the pool -> [N, H, D]."""
     out = torch.empty_like(q)
     h, d = q.shape[1], q.shape[2]
+    if inp.decode is not None:
+        from ember.kernels.paged_attention import paged_decode_attention
+
+        da = inp.decode
+        out[da.token_index] = paged_decode_attention(
+            q[da.token_index], kv.k[layer], kv.v[layer], da.block_tables, da.context_lens,
+            inp.block_size, scaling,
+        )  # fmt: skip
     for g in inp.groups:
         qpad = q.new_zeros(g.num_rows, g.max_q, h, d)
         qpad[g.row, g.col] = q[g.token_index]
