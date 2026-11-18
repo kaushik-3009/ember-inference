@@ -34,6 +34,7 @@ from torch.profiler import ProfilerActivity, profile
 from bench.envinfo import ClockSampler, write_result
 from ember.kv.paged import SeqChunk, build_step_inputs
 from ember.model.qwen3 import Qwen3Model
+from ember.model.registry import load_model
 from ember.sampling import SamplerState, SamplingParams, sample
 
 BS = 16
@@ -52,14 +53,16 @@ def shapes(max_ctx: int) -> list[tuple[str, list[tuple[int, int]]]]:
 
 
 def run_shape(
-    model: Qwen3Model, kv: Any, chunks_spec: list[tuple[int, int]], iters: int
+    model: Any, kv: Any, chunks_spec: list[tuple[int, int]], iters: int, states_pool: Any = None
 ) -> dict[str, Any]:
     dev = model.device
     nb_per = -(-max(a + n for a, n in chunks_spec) // BS)
+    hybrid = states_pool is not None  # Qwen3.5: each row owns a DeltaNet state slot
     chunks = [
-        SeqChunk([1] * n, a, list(range(i * nb_per, (i + 1) * nb_per)))
+        SeqChunk([1] * n, a, list(range(i * nb_per, (i + 1) * nb_per)),
+                 state_slot=i if hybrid else -1)
         for i, (a, n) in enumerate(chunks_spec)
-    ]
+    ]  # fmt: skip
     states = [SamplerState.create(SamplingParams(temperature=0), dev) for _ in chunks]
     seen = [[1]] * len(chunks)
 
@@ -68,7 +71,7 @@ def run_shape(
         inp = build_step_inputs(chunks, BS, dev, 8192)
         torch.cuda.synchronize()
         t1 = time.perf_counter()
-        logits = model.forward_paged(inp, kv)
+        logits = model.forward_paged(inp, kv, states_pool)
         torch.cuda.synchronize()
         t2 = time.perf_counter()
         sample(logits, states, seen).tolist()
@@ -87,7 +90,7 @@ def run_shape(
     # Unsynchronized, as the engine runs it (only .tolist() syncs).
     def free_step() -> None:
         inp = build_step_inputs(chunks, BS, dev, 8192)
-        sample(model.forward_paged(inp, kv), states, seen).tolist()
+        sample(model.forward_paged(inp, kv, states_pool), states, seen).tolist()
 
     return {
         "phases_ms_mean": {k: statistics.fmean(v) for k, v in times.items()},
@@ -152,16 +155,17 @@ def main() -> None:
     ap.add_argument("--kv-dtype", choices=["float16", "float32"], default="float16")
     ap.add_argument("--weight-dtype", choices=["float16", "float32"], default="float16")
     a = ap.parse_args()
-    model = Qwen3Model.from_pretrained(
+    model = load_model(
         a.model_dir, "cuda", torch.float32, weight_dtype=getattr(torch, a.weight_dtype)
     )
     kv_dtype = getattr(torch, a.kv_dtype)
     max_ctx = 600
     kv = model.new_paged_kv_cache(14 * (-(-max_ctx // BS)), BS, kv_dtype)  # 14 rows' worth
+    states_pool = model.new_state_pool(14)  # None for the dense model
     results = {}
     with ClockSampler() as clocks:
         for name, spec in shapes(max_ctx):
-            r = run_shape(model, kv, spec, a.iters)
+            r = run_shape(model, kv, spec, a.iters, states_pool)
             results[name] = r
             ph = r["phases_ms_mean"]
             print(
@@ -170,10 +174,12 @@ def main() -> None:
                 f"gpu {r['gpu_busy_ms']:6.1f} ({r['gpu_busy_frac']:.0%})  "
                 f"ops {r['device_ops_per_step']:.0f}"
             )
-        del kv
+        del kv, states_pool
         torch.cuda.empty_cache()
-        for rows in (1, 8):
+        static_rows = (1, 8) if isinstance(model, Qwen3Model) else ()  # M2 path: Qwen3 only
+        for rows in static_rows:
             for ctx in (128, 400):
+                assert isinstance(model, Qwen3Model)
                 name = f"M2 static decode rows={rows} ctx={ctx}"
                 r = run_static(model, rows, ctx, a.iters)
                 results[name] = r
