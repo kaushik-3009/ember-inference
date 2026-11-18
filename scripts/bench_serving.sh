@@ -6,6 +6,7 @@
 #   rates default to: inf 0.5 1 2 (req/s; inf = offline, all requests at t=0)
 # Env: EMBER_MODELS (default ~/models), NUM_REQUESTS (default 32), WORKLOADS (default "chat long"),
 #      PORT (default 8011), EMBER_MODEL (Ember only; default qwen3-0.6b, or qwen3.5-0.8b),
+#      EMBER_SRC (Ember only: run the server from this checkout, e.g. a baseline worktree),
 #      plus engine-specific: EMBER_ARGS (e.g. "--engine static",
 #      "--kv-dtype float32"), VLLM_DTYPE (default float16), VLLM_VENV.
 # For Ember, /metrics is sampled every 0.5 s during each run into bench/results/metrics_*.tsv
@@ -25,8 +26,10 @@ log="/tmp/bench_server_${label}.log"
 
 case "$engine" in
   ember)
-    "$PY" -m ember.server --model-dir "$MODELS/$EMBER_MODEL" --served-model-name "$EMBER_MODEL" \
-      --port "$PORT" --max-batch-size 8 --max-model-len 1024 ${EMBER_ARGS:-} >"$log" 2>&1 &
+    # EMBER_SRC: run the server from another checkout (a baseline commit's worktree).
+    (cd "${EMBER_SRC:-.}" && exec "$PY" -m ember.server --model-dir "$MODELS/$EMBER_MODEL" \
+      --served-model-name "$EMBER_MODEL" --port "$PORT" --max-batch-size 8 --max-model-len 1024 \
+      ${EMBER_ARGS:-}) >"$log" 2>&1 &
     ;;
   vllm)
     VLLM_VENV="${VLLM_VENV:-$HOME/.venvs/vllm}"
