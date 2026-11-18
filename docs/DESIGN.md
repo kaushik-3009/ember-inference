@@ -366,7 +366,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   *Done 2026-11-17:* E-9 (golden via the paged engine), E-10 (serving + capacity). Found: TPOT
   regression from prefill sharing steps with decode (→ M5 chunked prefill), and long prompts are
   KV-capacity-bound on 4 GB.
-- [ ] **M3.5 — Qwen3.5-0.8B hybrid support** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)).
+- [x] **M3.5 — Qwen3.5-0.8B hybrid support** ([ADR-0006](ADR/0006-staged-models-qwen3-then-qwen3.5.md)).
   **W16A32 Triton GEMM** (fp16-stored weights, fp32 FMA; ADR-0007; a prerequisite, because fp32
   Qwen3.5 weights do not fit), text-only weight loading (skip vision/MTP), attention output gate, partial interleaved mRoPE
   (verify it reduces to 1-D RoPE for text), Gated DeltaNet (recurrent PyTorch reference) + causal
@@ -376,7 +376,10 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   memory budget.
   *Progress:* (a) W16A32 done 2026-11-17 (EVIDENCE E-12). (b) Qwen3.5 forward done 2026-11-17 (E-13: fp32
   bit-exact vs HF, 50/50 greedy in fp32 and W16A32); Gated DeltaNet prefill uses the chunked (UT) form
-  and decode the recurrent form, as the HF reference does (ADR-0010). (c) serving: planned.
+  and decode the recurrent form, as the HF reference does (ADR-0010). (c) serving done 2026-11-18
+  (E-14): both models serve through one engine; 50/50 exact in the engine; at 1 GiB, 44 vs 29 chat
+  and 39 vs 15 long sequences (Qwen3.5 vs Qwen3); +20% long-prompt throughput. Open: one
+  unexplained engine failure in 6 Qwen3.5 serving runs (E-14e).
 - [ ] **M4 — Custom Triton kernels + CUDA graphs.** Paged decode attention, tiled flash prefill
   (online softmax), fused add+RMSNorm, fused RoPE, **chunked gated-delta-rule prefill and fused
   recurrent decode update**; CUDA graphs for decode; profiler write-up before and after.

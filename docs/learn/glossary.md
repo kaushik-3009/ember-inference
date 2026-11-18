@@ -128,3 +128,13 @@ matters a lot (chapter 01).
 **Hybrid model.** A model mixing layer types. Qwen3.5-0.8B has 18 DeltaNet + 6 attention layers, so each sequence needs both a KV cache and a fixed state.
 
 **State slot.** A preallocated piece of GPU memory holding one sequence's DeltaNet state (~19 MiB for Qwen3.5-0.8B). Plays the role for hybrid layers that KV blocks play for attention.
+
+**Two-resource admission.** Hybrid-model scheduling rule: a waiting request is admitted only if there are enough free KV blocks *and* a free state slot.
+
+**I4b.** Invariant for hybrid models: each running sequence holds exactly one state slot, no slot has two owners, and free + held slots = total.
+
+**Gather / scatter.** Copy rows *from* scattered places into one packed tensor (gather), or write packed rows back to their scattered places (scatter). Used to batch decode rows whose states live in different slots.
+
+**Break-even length.** The sequence length at which two models cost the same memory per sequence. Qwen3.5-0.8B vs Qwen3-0.6B: ~200 tokens (19.3 MiB fixed state ÷ 100 KiB/token KV saved).
+
+**Sticky CUDA error.** A GPU fault (e.g. an illegal memory access) that poisons the CUDA context: every later GPU call in that process fails too, until the process restarts.

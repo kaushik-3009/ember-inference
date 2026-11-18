@@ -1,0 +1,34 @@
+{
+  "budget_bytes": 1073741824,
+  "block_size": 16,
+  "kv_dtype": "float16",
+  "git_sha": "9c54124",
+  "rows": [
+    {
+      "model": "qwen3-0.6b",
+      "source": "bench/results/loadgen_hyb-c1-rep1_long_rinf_20261117T232554Z.json",
+      "requests": 32,
+      "mean_tokens_per_seq": 583.46875,
+      "kv_bytes_per_token": 114688,
+      "state_bytes_per_seq": 0,
+      "kv_bytes": 67895296.0,
+      "state_bytes": 0.0,
+      "total_bytes": 67895296.0,
+      "state_share": 0.0,
+      "max_sequences_in_budget": 15
+    },
+    {
+      "model": "qwen3.5-0.8b",
+      "source": "bench/results/loadgen_hyb-c2-rep1_long_rinf_20261117T233005Z.json",
+      "requests": 32,
+      "mean_tokens_per_seq": 584.46875,
+      "kv_bytes_per_token": 12288,
+      "state_bytes_per_seq": 20201472,
+      "kv_bytes": 7280640.0,
+      "state_bytes": 20201472.0,
+      "total_bytes": 27482112.0,
+      "state_share": 0.7350771294433266,
+      "max_sequences_in_budget": 39
+    }
+  ]
+}

@@ -300,3 +300,37 @@ interviewer is likely to ask, plus short answers.
     visible at the first token. With a tolerance, a real bug in a rare path can hide.
   - *What's hard about serving it?* The state can't be rolled back or shared like KV blocks.
     That changes admission, preemption and prefix caching (ADR-0010, M3.5c).
+
+## S13. Serving a hybrid model: a second memory resource, and a failure I couldn't explain
+
+- **Situation.** Qwen3.5 needs two kinds of per-sequence memory: KV blocks for 6 attention
+  layers, and a fixed 19.3 MiB DeltaNet state for 18 linear layers. The M3 engine knew only KV
+  blocks.
+- **Task.** Serve it through the same continuous-batching engine, prove it still produces
+  exactly the reference tokens, and measure what the different memory shape buys.
+- **Action.**
+  - Added a state-slot pool next to the KV pool:
+    - admission needs both a block budget and a free slot;
+    - preemption and finish free both;
+    - a new invariant (I4b) is checked after every step in tests.
+  - Batched the DeltaNet decode rows with gather → one recurrent step → scatter. Prompts reuse
+    the single-sequence chunked code, so serving and reference run the same operations.
+  - Made the tests adversarial: scrambled block and slot assignment, pools pre-filled with
+    garbage (catches a missing slot reset), and a pool tight enough to force 23 preemptions.
+  - Benchmarked against Qwen3 with interleaved repeats, and added an arithmetic capacity tool
+    using real request lengths.
+- **Result (E-14).**
+  - Engine output is **50/50 exact** vs HF, including under preemption.
+  - At 1 GiB, Qwen3.5 fits **44 vs 29** chat sequences and **39 vs 15** long ones (break-even
+    ≈ 200 tokens).
+  - Long-prompt serving gets **+20% throughput** and 35% lower TTFT p99. Chat gets +9%.
+  - One of six Qwen3.5 runs failed mid-way with what looks like a sticky CUDA error. I couldn't
+    reproduce it in 6,000 stressed steps, and the server log had been lost to a WSL restart.
+    I reported it as open, not as a fluke. I also fixed the harness so errors carry their
+    exception text and failed runs keep the full server log.
+- **Follow-ups.**
+  - *Why not just rerun and report the clean numbers?* Because one of six runs failing is a
+    property of the system until shown otherwise. Hiding it would make every other number in
+    the log less trustworthy.
+  - *Why does the hybrid lose on short requests?* Its fixed state costs as much as ~200 tokens
+    of dense KV. Below that length, the dense model's per-token KV is cheaper.

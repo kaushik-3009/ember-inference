@@ -561,6 +561,109 @@ Common to E-1 through E-4:
   - No performance numbers yet.
 - Status: MEASURED.
 
+### E-14: Serving Qwen3.5-0.8B (paged KV + DeltaNet state slots): 50/50 exact in the engine; vs Qwen3-0.6B, +9% chat and +20% long-prompt offline throughput from 2.1× the KV tokens; one unexplained engine failure in 6 runs
+- Date: 2026-11-17/18. GPU, driver and OS as E-1. Code: `9c54124` (M3.5c), ADR-0010.
+- **(a) Correctness.** `scripts/gate.sh` at `9c54124`'s tree: 7/7 PASS (unit 87, integration
+  18, kernels 34, golden 121).
+  - Tiny random model (CPU), `tests/unit/test_qwen3_5_paged.py`: mixed prefill+decode steps
+    over scrambled blocks and slots, with pools pre-filled with garbage, equal the
+    single-sequence path to 1e-5. The engine's greedy output equals the single-sequence output
+    for 10 staggered requests: roomy pool, a tight KV pool (preempts), and 2 slots.
+  - Scheduler property test (Hypothesis, 150 random workloads) now also runs with a slot pool
+    and checks I4b after every step.
+  - Real weights, `tests/golden/test_qwen3_5_paged_engine.py`. All 50 golden prompts are
+    submitted at once, with `debug_checks` (I1, I4, I4b) after every step:
+
+    | Config | Result |
+    |---|---|
+    | fp32 weights + fp32 KV, 200 blocks / 16 slots | **50/50 exact** vs HF, 0 exemptions |
+    | fp32, 8 blocks (128 tokens) / 4 slots, max_model_len 96 | **50/50 exact**, **23 preemptions** (recompute + slot reuse) |
+    | fp16-stored weights + fp16 KV (serving defaults), 200 / 16 | **50/50 exact**, 0 exemptions |
+
+    Frozen as `[qwen3_5-0_8b.paged_fp32]` (0 exemptions) and `[...paged_w16a32_fp16kv]` (1).
+- **(b) Memory plan at startup** (serving defaults: fp16 weights, fp16 KV, max_model_len 1024,
+  max_num_seqs 32). Raw: `bench/results/server_hyb-c{1,2}-rep*.log`.
+
+  | | Qwen3-0.6B | Qwen3.5-0.8B |
+  |---|---|---|
+  | activations reserved (profiled peak +10%) | 278 MiB | 446 MiB |
+  | state slots | — | 32 × 19.3 MiB = **616 MiB** |
+  | KV pool | 835 blocks = 1,461 MiB = **13,360 tokens** | 1,728 blocks = 324 MiB = **27,648 tokens** |
+  | running-seq cap | 32 (max_num_seqs) | 32 (= slots) |
+
+  The KV/token figures are 112 KiB (Qwen3, 28 layers) and 12 KiB (Qwen3.5, 6 attention
+  layers). Qwen3.5's larger activation reserve comes from the profiled 32-row decode step,
+  whose DeltaNet gather holds 32 slot states of one layer at a time.
+- **(c) Serving A/B, 3 interleaved repeats.** `scripts/bench_repeat.sh hyb 3 inf 0.5 --
+  "model=qwen3-0.6b" -- "model=qwen3.5-0.8b"` at `9c54124`. All 24 result files are
+  `git_dirty: false`. Same E-8 workloads, 32 requests, fresh server per run. Raw:
+  `bench/results/loadgen_hyb-c{1,2}-rep{1,2,3}_*.json`, `metrics_hyb-*.tsv`. Values are
+  median [min..max] over successful runs. c1 = Qwen3-0.6B (3 runs), c2 = Qwen3.5-0.8B (**2
+  runs**; see (e)).
+
+  | Workload | Metric | Qwen3-0.6B | Qwen3.5-0.8B |
+  |---|---|---|---|
+  | chat, offline | throughput tok/s | 130.4 [123.9..138.5] | **142.5** [137.5..142.6] (3 runs) |
+  | | TTFT p99 ms | **3,765** [3,618..3,807] | 4,729 [4,660..4,779] |
+  | | TPOT p50 ms | 163.9 [162.2..178.1] | **153.7** [152.6..154.2] |
+  | | peak running; peak KV use | 32; 0.52 | 32; 0.25 (slots 1.00) |
+  | chat, 0.5 req/s | TTFT p99 ms | **493** [491..498] | 644 [615..672] |
+  | | TPOT p50 ms | 77.8 [76.1..91.3] | 78.3 [77.7..78.9] |
+  | long, offline | throughput tok/s | 68.3 [67.1..69.5] | **82.3** [80.5..84.2] |
+  | | TTFT p99 ms | 23,514 [23,245..23,888] | **15,371** [15,365..15,378] |
+  | | TPOT p50 ms | 271.9 [268.8..277.8] | 248.3 [239.0..257.6] |
+  | | peak running; peak KV use; preemptions | 24; **1.00**; 1 per run | **32**; 0.67 (slots 1.00); 0 |
+  | long, 0.5 req/s | TTFT p99 ms | **1,138** [1,133..1,148] | 1,272 [1,243..1,301] |
+  | | TPOT p50 ms | 95.3 [82.9..102.1] | 95.5 [80.3..110.6] |
+
+  - **Long prompts:** Qwen3 fills its KV pool (peak use 1.00) at 24 running sequences and
+    preempts. Qwen3.5 runs all 32 at once with a third of its KV unused; its limit is the 32
+    state slots. That is the +20% throughput and the 35% lower TTFT p99.
+  - **Chat:** both models hit the 32-sequence cap, so capacity does not differ. Qwen3.5 decodes
+    a little faster per step (TPOT p50 154 vs 164 ms) despite 0.75 B vs 0.6 B parameters. This
+    is consistent with fewer attention layers reading less context per token. It was not
+    profiled, so this is not a measured cause.
+  - **Light load (0.5 req/s):** no capacity pressure, and TPOT is equal. Qwen3.5's TTFT is
+    higher (chat p99 644 vs 493 ms). That is plausibly its one-sequence-at-a-time DeltaNet
+    prefill (a Python loop over prompts, 18 layers), but it has not been profiled.
+- **(d) Capacity at the same budget (arithmetic).** `python -m bench.hybrid_capacity
+  --budget-mib 1024 --dense ~/models/qwen3-0.6b <c1 rep1 rinf> --hybrid ~/models/qwen3.5-0.8b
+  <c2 rep1 rinf>`, per workload. Raw: `bench/results/hybrid_capacity_20261118T0028{45,48}Z.json`.
+  These were computed on a tree with uncommitted server/loadgen changes; the capacity code is
+  unchanged since `9c54124`. The script counts real per-request token counts, KV
+  block-rounded at completion, with sizes taken from the configs.
+
+  | Workload (mean tokens/seq) | Qwen3-0.6B MiB/seq → seqs in 1 GiB | Qwen3.5-0.8B MiB/seq (state share) → seqs |
+  |---|---|---|
+  | chat (309) | 34.7 → **29** | 23.0 (84%) → **44** |
+  | long (583) | 64.8 → **15** | 26.2 (74%) → **39** |
+
+  Break-even is about 200 tokens per sequence: 19.3 MiB of state ÷ (112 − 12) KiB/token.
+  Shorter than that, a dense model fits more sequences; longer, the hybrid wins, increasingly
+  so. At these lengths most of a Qwen3.5 sequence's memory is its fixed state, so **state
+  slots are the binding resource**, as ADR-0010 predicted.
+- **(e) Failure: Qwen3.5 repeat 3.** After its chat-offline run succeeded, the next run (chat
+  0.5 req/s) failed. 6 requests got a first token, then all 32 ended `finish_reason=error`,
+  as did every request of the two runs after it (`succeeded=0`). After a failure every step
+  failed again, which is the signature of a sticky CUDA error (for example an illegal memory
+  access), not of a Python exception. **The cause is unknown.** The server log was in `/tmp`
+  and was lost to a WSL restart, and the client saw no message.
+  - Not reproduced since: `CUDA_LAUNCH_BLOCKING=1` stress at full load (3,000 steps, 734
+    finished requests, invariants checked every step) and light load (3,000 steps, 151
+    requests), plus 3 more real chat 0.5 req/s server runs (96/96 ok).
+  - Fix for diagnosis, not for the bug (`57c910d`): failed requests now carry the exception
+    text, the bench writes it to the result JSON, and `bench_serving.sh` keeps the full server
+    log when a step fails.
+  - Open, listed under Pending runs. Until it is explained, Qwen3.5 serving is not claimed to be
+    stable.
+- Limitations:
+  - Qwen3.5 has 2 successful repeats, not 3.
+  - The DeltaNet serving path is the M3-style reference (gather/scatter of whole slot states,
+    per-prompt Python loop). Kernels are M4.
+  - Throughput comparisons are across different models (different sizes and tokenizers, the
+    same words). This is a systems comparison, not a quality one.
+- Status: MEASURED, with (e) OPEN.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -571,3 +674,6 @@ Common to E-1 through E-4:
 | Profile of the M3 TPOT regression (decode rows vs prefill-in-step) | torch profiler | `python -m bench.profile_step` + `EMBER_STEP_TRACE` | DONE → E-11 |
 | Repeat runs of E-10 for variance (≥3 per point; long @0.5 has 3 runs, see E-11) | time only | `ENGINES=ember scripts/bench_compare.sh m3-rep` | PENDING |
 | W16A32 launch-overhead fix: CUDA-graph the decode step and re-run the E-12 A/B | time only | M4 | PENDING |
+| Explain E-14(e): Qwen3.5 engine failure in 1 of 6 serving runs (sticky; not reproduced) | an occurrence with the new logging | `scripts/bench_repeat.sh hyb 3 inf 0.5 -- "model=qwen3.5-0.8b"`; look for `bench/results/server_*_FAILED.log` | OPEN |
+| Third clean Qwen3.5 serving repeat for E-14(c) | idle machine | as above, then re-summarise | PENDING |
+| Profile Qwen3.5 TTFT at light load (per-prompt DeltaNet prefill loop?) | torch profiler | `python -m bench.profile_step` (needs a Qwen3.5 mode) | PENDING |
