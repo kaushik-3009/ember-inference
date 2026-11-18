@@ -110,3 +110,30 @@ def test_step_inputs_route_decode_rows_to_the_kernel() -> None:
     ref = paged_attention(q, kv, 0, ref_inp, 0.0625)
     got = paged_attention(q, kv, 0, ker_inp, 0.0625)
     torch.testing.assert_close(got, ref, rtol=1e-5, atol=1e-5)
+
+
+def test_compiled_variants_do_not_grow_with_context_or_rows() -> None:
+    """Eager (non-graphed) steps see a new table width and row count almost every step. If the
+    partition count were a compile-time constant, each new count would JIT-compile a kernel
+    mid-serving (~1 s: the E-15 TTFT tail). After one sweep of shapes, new widths and row
+    counts must not compile anything new."""
+    from ember.kernels import paged_attention as pa
+
+    h, kvh, d = 8, 2, 64
+    k = torch.randn(70 * BS, kvh, d, device="cuda")
+    v = torch.randn_like(k)
+    dev = torch.cuda.current_device()
+
+    def sweep(rows: tuple[int, ...], widths: range) -> int:
+        for b in rows:
+            for w in widths:
+                q = torch.randn(b, h, d, device="cuda")
+                bt = torch.randint(0, 70, (b, w), device="cuda", dtype=torch.int32)
+                ln = torch.full((b,), w * BS, device="cuda", dtype=torch.int32)
+                pa.paged_decode_attention(q, k, v, bt, ln, BS, 0.1)
+        return sum(
+            len(f.device_caches[dev][0]) for f in (pa._paged_decode_kernel, pa._merge_kernel)
+        )
+
+    warm = sweep((1, 2, 3, 5), range(1, 65, 3))
+    assert sweep((4, 6, 7, 9), range(2, 65, 3)) == warm

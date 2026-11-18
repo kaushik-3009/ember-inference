@@ -39,14 +39,16 @@ TILE_ELEMS = 4096  # tokens x head_dim per inner iteration (keeps K/V tiles in s
 TARGET_PROGRAMS = 64  # aim for ~4 programs per SM on a 16-SM TU117
 
 
-@triton.jit  # type: ignore[untyped-decorator]
+@triton.jit(do_not_specialize=["sbt_b", "part_len"])  # type: ignore[untyped-decorator]
 def _paged_decode_kernel(  # type: ignore[no-untyped-def]
     q_ptr, k_ptr, v_ptr, bt_ptr, len_ptr, o_ptr, m_ptr, l_ptr,
     sq_b, sq_h, sk_tok, sk_h, sbt_b, so_b, so_h,
     scale, part_len,
     G: tl.constexpr, GP: tl.constexpr, D: tl.constexpr, BLOCK: tl.constexpr,
-    TILE_N: tl.constexpr, PARTS: tl.constexpr, USE_DOT: tl.constexpr,
+    TILE_N: tl.constexpr, SPLIT: tl.constexpr, USE_DOT: tl.constexpr,
 ):  # fmt: skip
+    # The partition count is the grid's third dimension, *not* a compile-time constant: as a
+    # constexpr every new count compiled a new variant (~1 s, mid-serving: E-15 TTFT tail).
     b = tl.program_id(0)
     kvh = tl.program_id(1)
     part = tl.program_id(2)
@@ -86,23 +88,24 @@ def _paged_decode_kernel(  # type: ignore[no-untyped-def]
         else:
             acc = acc * alpha[:, None] + tl.sum(p[:, :, None] * v[None, :, :], axis=1)
         m = m_new
-    if PARTS == 1:
+    if not SPLIT:
         out = acc / l_sum[:, None]
         tl.store(o_ptr + b * so_b + heads[:, None] * so_h + d[None, :], out, mask=gmask[:, None])
     else:
-        # Partial results: [B, H, PARTS] for m and l, [B, H, PARTS, D] for acc. An empty
-        # partition (lo >= ctx) leaves m = -inf, l = 0, acc = 0, and the merge ignores it.
-        mh = (b * (G * tl.num_programs(1)) + heads) * PARTS + part
+        # Partial results: [B, H, P] for m and l, [B, H, P, D] for acc (P = partitions). An
+        # empty partition (lo >= ctx) leaves m = -inf, l = 0, acc = 0, and the merge ignores it.
+        mh = (b * (G * tl.num_programs(1)) + heads) * tl.num_programs(2) + part
         tl.store(m_ptr + mh, m, mask=gmask)
         tl.store(l_ptr + mh, l_sum, mask=gmask)
         tl.store(o_ptr + mh[:, None] * D + d[None, :], acc, mask=gmask[:, None])
 
 
-@triton.jit  # type: ignore[untyped-decorator]
+@triton.jit(do_not_specialize=["PARTS"])  # type: ignore[untyped-decorator]
 def _merge_kernel(  # type: ignore[no-untyped-def]
-    acc_ptr, m_ptr, l_ptr, o_ptr, so_b, so_h, H,
-    D: tl.constexpr, PARTS: tl.constexpr, PP: tl.constexpr,
+    acc_ptr, m_ptr, l_ptr, o_ptr, so_b, so_h, H, PARTS,
+    D: tl.constexpr, PP: tl.constexpr,
 ):  # fmt: skip
+    # PARTS is a runtime value; only its power-of-two ceiling PP is compiled in (few variants).
     b = tl.program_id(0)
     h = tl.program_id(1)
     p = tl.arange(0, PP)
@@ -183,11 +186,11 @@ def paged_decode_attention(
         block_tables.stride(0), so_b, so_h,
         scale, part_len,
         G=g, GP=gp, D=d, BLOCK=block_size,
-        TILE_N=tile, PARTS=n_parts, USE_DOT=use_dot, num_warps=num_warps or (2 if gp * d <= 512 else 4), num_stages=2,
+        TILE_N=tile, SPLIT=n_parts > 1, USE_DOT=use_dot, num_warps=num_warps or (2 if gp * d <= 512 else 4), num_stages=2,
     )  # fmt: skip
     if n_parts > 1:
         _merge_kernel[(b, h)](
-            acc, m, lsum, out, out.stride(0), out.stride(1), h,
-            D=d, PARTS=n_parts, PP=triton.next_power_of_2(n_parts), num_warps=4,
+            acc, m, lsum, out, out.stride(0), out.stride(1), h, n_parts,
+            D=d, PP=max(16, triton.next_power_of_2(n_parts)), num_warps=4,
         )  # fmt: skip
     return out
