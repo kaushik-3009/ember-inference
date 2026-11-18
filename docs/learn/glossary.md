@@ -158,3 +158,11 @@ matters a lot (chapter 01).
 **Rank-1 update kernel.** A matmul written as a sum over k of (column x[:, k]) × (row W[k, :]). Pure multiply-adds with no cross-thread reductions; best for 1–4 rows.
 
 **Kernel fusion.** Doing several operations in one kernel so intermediate data stays in registers instead of round-tripping through GPU memory (e.g. the fused DeltaNet decode update).
+
+**JIT (just-in-time) compilation.** Compiling code the first time it runs, not ahead of time. Triton compiles each kernel on first call, which can take ~1 s (chapter 06, E-16).
+
+**`tl.constexpr` / specialization.** A Triton kernel argument baked into the compiled code. Every new value compiles a new variant, so constexprs must come from a small fixed set. Triton also specializes plain integers (e.g. "divisible by 16") unless told `do_not_specialize`.
+
+**Cold vs warm cache (kernels).** Triton saves compiled kernels on disk. A warm cache makes later runs fast and can hide compile stalls that a fresh deployment would hit.
+
+**Step trace.** Ember's optional per-step log (`EMBER_STEP_TRACE`): rows, prompt tokens, and host launch / GPU wait / accept times for every engine step.

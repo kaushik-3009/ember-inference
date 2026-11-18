@@ -805,7 +805,89 @@ Common to E-1 through E-4:
   - The graph pool size (92 MiB for Qwen3.5) comes from the c2 server log, with 8 running rows
     and 32 state slots. Other configs give other sizes.
   - Prefill is unchanged by M4: prefill 520 stays at about 416–425 ms throughout.
-- Status: MEASURED. The light-load chat TTFT p99 regression is OPEN.
+- Status: MEASURED. The light-load chat TTFT p99 regression is explained and fixed in E-16.
+
+### E-16: The E-15 light-load TTFT tail was mid-serving Triton JIT compiles of the attention kernel; fixed, cold-start chat TTFT p99 1,435 → 775 ms
+- Date: 2026-11-18.
+- Commits:
+  - `455bc8b`: M4 as in E-15, used for the diagnosis.
+  - `e9cb081`: the fix (partition count no longer a compile-time constant).
+  - `005a00e`: harness option `FRESH_TRITON_CACHE=1`.
+- Hardware/software, model: as E-15 (Qwen3.5-0.8B, fp16 weights and KV).
+- **(a) Diagnosis: step trace.**
+  - Command: `EMBER_STEP_TRACE=<file> EMBER_MODEL=qwen3.5-0.8b WORKLOADS=chat
+    scripts/bench_serving.sh ember ttft-{cold,warm} inf 0.5` at `455bc8b`.
+  - Two servers in a row shared one private Triton cache directory: the first started with
+    it empty, the second with it filled by the first.
+  - Raw: `bench/results/steptrace_ttft-{cold,warm}.tsv` and `loadgen_ttft-*`.
+  - TTFT p99 at 0.5 req/s: 1,339 ms (cold) and 1,316 ms (warm). The tail is there with a
+    warm cache too.
+  - In the trace, non-graphed steps with 1–3 decode rows plus a small prompt took **0.9–1.3 s
+    of host launch time**, with ~0.1 ms of GPU wait. Similar pure-prompt steps took 0.1–0.3 s.
+    Examples from the warm run: `rows=2 pf=158 launch=1305 ms`, `rows=2 pf=87 launch=1288
+    ms`, `rows=1 pf=92 launch=1148 ms`.
+  - Host time with an idle GPU in an otherwise normal step points at compilation.
+- **(b) Cause.**
+  - `_paged_decode_kernel` took the partition count as `tl.constexpr`, so Triton compiles one
+    variant per distinct value. The merge kernel did the same.
+  - CUDA-graphed steps use fixed table widths, so they only ever see a few values. Eager steps
+    (any step that includes a prompt) see a new block-table width and row count almost every
+    step, so new values keep appearing as contexts grow.
+  - Microbenchmark, first call per shape (Qwen3.5 attention shapes): 966–1,243 ms when the
+    variant had never been compiled, 7.5–14 ms when it came from the disk cache, 0.2–0.5 ms
+    after that.
+  - The old kernel had 56 compiled variants after a 4×22-shape sweep, and 60 after new shapes
+    (that is the new regression test failing on the old code).
+- **(c) Fix (`e9cb081`).**
+  - The partition count is now the grid's 3rd dimension (`tl.num_programs(2)`), with only a
+    `SPLIT` bool compiled in.
+  - The merge kernel takes it at run time, with `PP = max(16, next_pow2)` compiled in.
+  - The table stride and partition length are marked `do_not_specialize`.
+  - Result: **4 variants over 256 shapes**.
+  - Kernel GPU time vs E-15a: 0.93–1.01× on all 18 shapes. Raw:
+    `bench/results/paged_attention_20261118T070125Z.json`, measured on an uncommitted tree
+    (`git_dirty: true`) holding exactly the kernel committed in `e9cb081`.
+  - Test: `test_compiled_variants_do_not_grow_with_context_or_rows`.
+  - Gate at `005a00e`: all checks passed, golden 121 passed.
+- **(d) Serving A/B, each server starting with an empty Triton cache (like a fresh deployment).**
+  - Command: `FRESH_TRITON_CACHE=1 scripts/bench_repeat.sh coldjit 3 0.5 -- "model=qwen3.5-0.8b
+    src=$HOME/ember-m4pre" -- "model=qwen3.5-0.8b"` at `005a00e`.
+  - c1 = before the fix (`455bc8b` worktree), c2 = the fix.
+  - All 12 runs: 32/32 succeeded.
+  - Raw: `bench/results/loadgen_coldjit-*`.
+  - Values are median [min..max] of 3 runs.
+
+  | Workload (0.5 req/s) | Metric | before fix | fix |
+  |---|---|---|---|
+  | chat | TTFT p50 ms | 567.7 [567.0..878.5] | **158.9** [158.2..185.5] |
+  | | TTFT p99 ms | 1,434.8 [1,321.5..1,687.3] | **774.6** [762.5..776.4] |
+  | | TPOT p50 / p99 ms | 24.2 / 51.5 | **17.9 / 25.2** |
+  | long | TTFT p50 ms | 438.0 | 436.6 |
+  | | TTFT p99 ms | 1,736.5 [1,597.0..1,813.7] | **1,346.2** [1,338.3..1,352.7] |
+  | | TPOT p50 ms | 22.5 | 20.9 |
+
+- **(e) Same A/B with the shared, already-warm `~/.triton` cache.**
+  - Command: `scripts/bench_repeat.sh jitfix 3 inf 0.5 -- ...` at `e9cb081`.
+  - Raw: `bench/results/loadgen_jitfix-*`.
+  - The two versions are **indistinguishable**:
+    - chat 0.5 TTFT p99: 714–757 ms (before) vs 706–774 ms (fix);
+    - chat offline throughput: 377–381 vs 372–379 tok/s;
+    - long offline: 128–131 vs 127–129 tok/s.
+  - By then earlier runs had compiled most variants into the disk cache, which hides the
+    problem. That is why (d) needed the harness option.
+- **What E-15(e) was.** A mix of first-time compiles (~1 s each; M4 rep 1's burst) and
+  disk-cache loads (8–14 ms each, many per run; reps 2–3).
+- **Against pre-M4 (cross-session, so indicative only).**
+  - Light-load chat TTFT p99 is now 762–776 ms (cold) or 706–774 ms (warm), vs 668–727 ms for
+    the pre-M4 code in E-15(e). That is roughly parity, maybe ~10% above.
+  - Long-prompt TTFT p99 is 1,338–1,353 vs 1,310 ms.
+  - A same-session A/B against pre-M4 was not rerun.
+- Limitations:
+  - The other Triton kernels (W16A32, DeltaNet) were not audited the same way. Their
+    constexprs depend on M buckets and model shapes, which are bounded, and the trace showed
+    no other slow steps. A per-kernel variant count after a serving run would confirm it.
+  - Startup (graph capture) with an empty cache takes longer. Startup time was not measured.
+- Status: MEASURED; E-15 TTFT regression RESOLVED.
 
 ## Pending runs
 
@@ -820,5 +902,5 @@ Common to E-1 through E-4:
 | Explain E-14(e): Qwen3.5 engine failure in 1 of 6 serving runs (sticky; not reproduced) | an occurrence with the new logging | `scripts/bench_repeat.sh hyb 3 inf 0.5 -- "model=qwen3.5-0.8b"`; look for `bench/results/server_*_FAILED.log` | OPEN (24 more runs in E-15(e), no failure) |
 | Third clean Qwen3.5 serving repeat for E-14(c) | idle machine | as above, then re-summarise | DONE → E-15(e) c1: 3/3 clean runs of the E-14 code |
 | Profile Qwen3.5 TTFT at light load (per-prompt DeltaNet prefill loop?) | torch profiler | `python -m bench.profile_step` (Qwen3.5 mode added in `0904dab`) | PENDING |
-| Explain E-15(e): M4 chat TTFT p99 at 0.5 req/s above pre-M4 (bursty: 776–1,939 ms vs 668–726) | profile of mixed prompt + decode steps | `python -m bench.profile_step` ("8x400 + prefill 128" case) plus a per-step trace during chat at 0.5 req/s | OPEN |
+| Explain E-15(e): M4 chat TTFT p99 at 0.5 req/s above pre-M4 (bursty: 776–1,939 ms vs 668–726) | per-step trace during chat at 0.5 req/s | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` | DONE → E-16 (mid-serving JIT compiles; fixed) |
 | M4 prefill kernels (flash-style prefill attention, chunked DeltaNet prefill) | implementation | M4 | PENDING |

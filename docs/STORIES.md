@@ -376,3 +376,34 @@ interviewer is likely to ask, plus short answers.
   - *What would you do about the TTFT tail?* Profile mixed prompt + decode steps (they're not
     graphed and dequantize weights per step), then decide between graphing them and a prefill
     kernel.
+
+## S15. A tail-latency regression that was the compiler, and a benchmark that hid it
+
+- **Situation.** After M4, light-load chat had a better median time-to-first-token but a worse
+  p99: 776–1,939 ms vs 668–726 ms before M4. It was bursty: four requests in one run waited
+  1.3–1.5 s.
+- **Task.** Find the cause instead of calling it noise, fix it, and prove the fix.
+- **Action.**
+  - Ran the server with the engine's per-step trace (host launch time vs GPU wait per step).
+    Some non-graphed steps with 1–3 decode rows plus a small prompt took **0.9–1.3 s to
+    launch** with ~0 GPU wait, while similar steps took 0.1–0.3 s. Host time with an idle GPU
+    pointed at compilation.
+  - Confirmed with a microbenchmark: the attention kernel took its partition count as a
+    `tl.constexpr`. Each new value compiled a new variant: ~1 s cold, ~10 ms from Triton's disk
+    cache. Graphed steps see few values, but eager steps see new ones as contexts grow.
+  - Fixed it by making the count a runtime value (the grid's 3rd dimension). That gives 4
+    variants for any shapes instead of 56 and growing, at the same speed. I added a test that
+    fails on the old code.
+  - My first A/B showed **no difference**: earlier runs had warmed the disk cache. So I added a
+    harness option that starts each server with an empty kernel cache, and re-ran.
+- **Result (E-16).** Cold-start light-load chat: TTFT p99 **1,435 → 775 ms** and median **568
+  → 159 ms**. Long-prompt p99 1,737 → 1,346 ms. With a warm cache the two versions are
+  identical, which is exactly why the bug was easy to miss.
+- **Follow-ups.**
+  - *Why not just use `torch.compile` / ignore first-run costs?* In a server, a "first run" is
+    some user's request. A cold deployment, an autoscaled replica or a new context length all
+    hit it.
+  - *What's the general rule?* A compile-time constant must come from a small fixed set
+    (head dim, tile size, bucket, bool), never from per-step shapes.
+  - *What would you check next?* Count each Triton kernel's compiled variants after a long
+    serving run, for every kernel, not just attention.

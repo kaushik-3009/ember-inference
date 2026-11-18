@@ -69,8 +69,12 @@ CUDA graphs:
   the pool measured 92 MiB, and with the scratch reserve the KV pool shrank from 1,728 to 1,157
   blocks (−33%). Long-prompt runs now fill the pool and occasionally preempt. This is the main
   thing to win back.
-- Mixed steps stay eager, so the TTFT tail at light load still depends on the eager path.
-  E-15 found a worse chat TTFT p99 at 0.5 req/s, cause not yet identified.
+- Mixed steps stay eager, so every kernel must also behave well on shapes that change every
+  step. E-15 found a worse chat TTFT p99 at 0.5 req/s. E-16 traced it to the attention kernel
+  taking its partition count as a `tl.constexpr`: eager steps JIT-compiled a new variant
+  (~1 s) for each new count. The count is now a runtime value (`tl.num_programs(2)`). Rule
+  from this: a constexpr must only take values from a small fixed set (head dim, tile size,
+  a bucket, a bool), never a value derived from per-step shapes.
 
 ## Alternatives considered
 - **`torch.compile` (mode="reduce-overhead").** It would capture graphs too, but it re-traces on

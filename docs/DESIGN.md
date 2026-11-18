@@ -388,7 +388,8 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   for pure-decode steps (`a38e86b`), M4c K-major W16A32 + fused recurrent DeltaNet decode
   (`d538812`); ADR-0011. Qwen3.5 decode step 69–96 → 14–26 ms; serving 2.8× chat and 1.53×
   long-prompt offline throughput, light-load TPOT p50 ~5× lower; still 50/50 exact. Costs:
-  KV pool −33% (graph pool + scratch reserve), and light-load chat TTFT p99 worse (open).
+  KV pool −33% (graph pool + scratch reserve). A light-load TTFT tail (mid-serving JIT
+  compiles of the attention kernel) was found and fixed in `e9cb081` (E-16).
   Remaining: flash prefill, chunked DeltaNet prefill, fused add+RMSNorm / RoPE.
 - [ ] **M5 — Prefix caching + chunked prefill + scheduling policies.** Chain-hash prefix cache with
   refcount/COW/LRU, **DeltaNet state snapshots at block boundaries** (interval traded against

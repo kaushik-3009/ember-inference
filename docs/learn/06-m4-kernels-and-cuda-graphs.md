@@ -168,12 +168,48 @@ Two results went the other way, and we report them:
 - **Worse slowest-case wait for the first token at light load.** For chat at one request every
   2 s, the typical (median) first-token wait improved (300 → 223 ms). But the slowest 1% got
   worse: 776–1,939 ms vs 668–726 ms. Looking at each request, it's a few requests in a burst
-  waiting 1.3–1.5 s, mostly in one run. We don't know why yet. Steps that mix a new prompt with
-  decoding aren't graphed, which is a suspect, but nobody has measured it. It's listed as open
-  in EVIDENCE.
+  waiting 1.3–1.5 s, mostly in one run. This one turned out to be a bug, which we found and
+  fixed (next section).
 
 A median can hide a tail. Always look at p99 and at individual requests before calling a
 change a pure win.
+
+### Stage a, revisited: a kernel that kept recompiling itself (E-16)
+
+**Finding it.** We turned on the engine's per-step trace (`EMBER_STEP_TRACE`), which records
+how long each step spends launching work on the CPU and how long it waits for the GPU. Most
+steps looked normal. But some steps that mixed a new prompt with 1–3 decoding requests spent
+**0.9–1.3 s launching**, while the GPU wait was ~0.1 ms. The CPU was busy with something that
+wasn't GPU work, in the middle of a step.
+
+**What it was: just-in-time compilation.** Triton compiles a kernel the first time you call
+it, and a separate copy for every different value of each `tl.constexpr` argument. A
+constexpr is baked into the machine code, which lets the compiler unroll and simplify, but each
+new value means a new compile. Our attention kernel took the **number of context partitions**
+as a constexpr. In a graphed step that number is fixed. In a non-graphed step it depends on the
+block-table width and the number of rows, which change almost every step. So as contexts grew,
+the server kept meeting new values and compiling a new kernel (~1 s) while a user waited for
+their first token. Triton keeps compiled kernels in a disk cache, so the next server only pays
+~10 ms to load each one. That's why the slowness was bursty, and why it nearly vanished once the
+cache was warm.
+
+**The fix.** Pass the partition count at run time instead: it's simply the grid's third
+dimension, which the kernel can read with `tl.num_programs(2)`. Only a yes/no "is the context
+split?" flag stays compiled in. Now the kernel has **4 compiled variants for any shapes**
+instead of one per partition count (56 and growing). It's just as fast (0.93–1.01× GPU time),
+and a test checks that new shapes compile nothing new.
+
+**Proving it.** With a warm cache the old and new code measure the same, because the problem
+is hidden. So the benchmark script got an option to start each server with an **empty** kernel
+cache, like a fresh deployment. Light-load chat, 3 runs each:
+
+| | before fix | after fix |
+|---|---|---|
+| first-token wait, median | 568 ms | **159 ms** |
+| first-token wait, p99 | 1,435 ms | **775 ms** |
+
+The lesson: a benchmark that only ever runs on a warm machine can hide a whole class of bugs
+that your first real users would hit.
 
 **Exactness.** All golden tests still pass with the same results: 50/50 exact in fp32, and the
 same single fp16-KV tie on Qwen3 as before M4. New kernels change the *order* of additions,
@@ -182,7 +218,6 @@ which changes the last bits of fp32 results, but no greedy choice flipped on our
 ## What's left in M4
 - **Prefill** is untouched: a 520-token prompt still takes ~410 ms on Qwen3.5. It's GPU-bound,
   so the next kernels are a flash-style prefill attention and a chunked DeltaNet prefill.
-- **The light-load TTFT tail** (above) needs a profile of mixed prompt + decode steps.
 - **KV capacity**: the graph pool's memory could be won back. For example, capture fewer
   buckets, or share more buffers between them.
 
@@ -204,3 +239,6 @@ which changes the last bits of fp32 results, but no greedy choice flipped on our
     from?
 11. M4 made long-prompt serving 1.5× faster, yet it preempts more. How can both be true?
 12. The median time-to-first-token improved but p99 got worse. What would you measure next?
+13. Why did a `tl.constexpr` partition count cause no trouble in graphed steps but ~1 s
+    stalls in mixed steps? Why did the stalls mostly disappear on later runs?
+14. Why did the before/after comparison need each server to start with an empty kernel cache?

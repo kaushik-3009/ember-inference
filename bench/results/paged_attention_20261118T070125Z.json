@@ -1,0 +1,333 @@
+{
+  "env": {
+    "timestamp_utc": "2026-11-18T07:01:25+00:00",
+    "git_sha": "455bc8b0ccce3d6c75b2d2194b71ad921081189d",
+    "git_dirty": true,
+    "python": "3.12.16",
+    "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.43",
+    "torch": "2.11.0+cu128",
+    "torch_cuda": "12.8",
+    "triton": "3.6.0",
+    "gpu": "NVIDIA GeForce GTX 1650 Ti",
+    "compute_capability": "7.5",
+    "sm_count": 16,
+    "vram_bytes": 4294639616,
+    "driver": "591.86"
+  },
+  "clocks": {
+    "n_samples": 280,
+    "sm_mhz_min": 300.0,
+    "sm_mhz_median": 1725.0,
+    "sm_mhz_max": 1920.0,
+    "mem_mhz_median": 6000.0,
+    "frac_samples_idle_throttle": 0.0035714285714285713
+  },
+  "results": [
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 1,
+      "ctx": 128,
+      "reference": {
+        "gpu_us": 72.37546991018668,
+        "host_us": 1339.0490999995563,
+        "launches": 15,
+        "kv_GBps": 7.24400132601015
+      },
+      "kernel": {
+        "gpu_us": 25.13594132091266,
+        "host_us": 248.12764500040882,
+        "launches": 4,
+        "kv_GBps": 20.858100888539298
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 1,
+      "ctx": 400,
+      "reference": {
+        "gpu_us": 116.5481021327357,
+        "host_us": 740.9049450001248,
+        "launches": 15,
+        "kv_GBps": 14.057714969344067
+      },
+      "kernel": {
+        "gpu_us": 33.62403440962584,
+        "host_us": 206.9902049998973,
+        "launches": 4,
+        "kv_GBps": 48.7270498251382
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 1,
+      "ctx": 1000,
+      "reference": {
+        "gpu_us": 224.2668815895363,
+        "host_us": 542.6992299999256,
+        "launches": 15,
+        "kv_GBps": 18.263953959535986
+      },
+      "kernel": {
+        "gpu_us": 56.65076570137919,
+        "host_us": 215.22269499996582,
+        "launches": 4,
+        "kv_GBps": 72.30264144338443
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 8,
+      "ctx": 128,
+      "reference": {
+        "gpu_us": 359.3236271927996,
+        "host_us": 812.5913499998205,
+        "launches": 17,
+        "kv_GBps": 11.672775410756648
+      },
+      "kernel": {
+        "gpu_us": 55.45427359260868,
+        "host_us": 189.8457300001155,
+        "launches": 3,
+        "kv_GBps": 75.63536096087363
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 8,
+      "ctx": 400,
+      "reference": {
+        "gpu_us": 1040.140424455915,
+        "host_us": 745.4544550000719,
+        "launches": 17,
+        "kv_GBps": 12.601375441067216
+      },
+      "kernel": {
+        "gpu_us": 157.36762422503847,
+        "host_us": 161.50927500007128,
+        "launches": 3,
+        "kv_GBps": 83.29032140217403
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 8,
+      "ctx": 1000,
+      "reference": {
+        "gpu_us": 2561.911107316802,
+        "host_us": 1794.21198,
+        "launches": 17,
+        "kv_GBps": 12.790451591553976
+      },
+      "kernel": {
+        "gpu_us": 368.7866403044556,
+        "host_us": 165.33727000023646,
+        "launches": 3,
+        "kv_GBps": 88.85354407889623
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 32,
+      "ctx": 128,
+      "reference": {
+        "gpu_us": 1316.1403630742964,
+        "host_us": 927.0201999999017,
+        "launches": 17,
+        "kv_GBps": 12.747284765897668
+      },
+      "kernel": {
+        "gpu_us": 175.42328584619037,
+        "host_us": 214.25120000003517,
+        "launches": 3,
+        "kv_GBps": 95.63847763466316
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 32,
+      "ctx": 400,
+      "reference": {
+        "gpu_us": 4048.647369384765,
+        "host_us": 2840.380514999765,
+        "launches": 17,
+        "kv_GBps": 12.949707696565113
+      },
+      "kernel": {
+        "gpu_us": 532.4516103725241,
+        "host_us": 152.80028500001208,
+        "launches": 3,
+        "kv_GBps": 98.46678830273187
+      }
+    },
+    {
+      "layout": "qwen3-0.6b",
+      "rows": 32,
+      "ctx": 1000,
+      "reference": {
+        "gpu_us": 10164.54146535773,
+        "host_us": 7124.959039999794,
+        "launches": 17,
+        "kv_GBps": 12.895023395468735
+      },
+      "kernel": {
+        "gpu_us": 1306.294581401779,
+        "host_us": 163.42277500029923,
+        "launches": 3,
+        "kv_GBps": 100.33877646445352
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 1,
+      "ctx": 128,
+      "reference": {
+        "gpu_us": 47.47771268115618,
+        "host_us": 617.0061400001714,
+        "launches": 15,
+        "kv_GBps": 5.5214117360806325
+      },
+      "kernel": {
+        "gpu_us": 17.595907724820652,
+        "host_us": 242.05515999994986,
+        "launches": 4,
+        "kv_GBps": 14.89800947468153
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 1,
+      "ctx": 400,
+      "reference": {
+        "gpu_us": 76.22079139060163,
+        "host_us": 711.8565100000751,
+        "launches": 15,
+        "kv_GBps": 10.747723620474124
+      },
+      "kernel": {
+        "gpu_us": 30.73060920646599,
+        "host_us": 212.26670499970623,
+        "launches": 4,
+        "kv_GBps": 26.65746046543175
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 1,
+      "ctx": 1000,
+      "reference": {
+        "gpu_us": 139.24449249938294,
+        "host_us": 560.9092149995831,
+        "launches": 15,
+        "kv_GBps": 14.707942578117231
+      },
+      "kernel": {
+        "gpu_us": 47.85640994508063,
+        "host_us": 301.71507999966707,
+        "launches": 4,
+        "kv_GBps": 42.79468523339417
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 8,
+      "ctx": 128,
+      "reference": {
+        "gpu_us": 201.60773241961445,
+        "host_us": 585.287680000306,
+        "launches": 17,
+        "kv_GBps": 10.402140705769714
+      },
+      "kernel": {
+        "gpu_us": 46.55465941498245,
+        "host_us": 310.1970649998975,
+        "launches": 4,
+        "kv_GBps": 45.04709144805996
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 8,
+      "ctx": 400,
+      "reference": {
+        "gpu_us": 547.1341643088534,
+        "host_us": 621.5341349997061,
+        "launches": 17,
+        "kv_GBps": 11.97804931132127
+      },
+      "kernel": {
+        "gpu_us": 111.4888880062237,
+        "host_us": 216.6821999998092,
+        "launches": 4,
+        "kv_GBps": 58.782539831540475
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 8,
+      "ctx": 1000,
+      "reference": {
+        "gpu_us": 1305.1701570168518,
+        "host_us": 917.6377250003043,
+        "launches": 17,
+        "kv_GBps": 12.553152485073603
+      },
+      "kernel": {
+        "gpu_us": 264.5522528859158,
+        "host_us": 224.61918499971034,
+        "launches": 4,
+        "kv_GBps": 61.93105453184462
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 32,
+      "ctx": 128,
+      "reference": {
+        "gpu_us": 690.2379643450428,
+        "host_us": 614.1866500001925,
+        "launches": 17,
+        "kv_GBps": 12.153211549236984
+      },
+      "kernel": {
+        "gpu_us": 142.16082062707898,
+        "host_us": 154.07328499975392,
+        "launches": 3,
+        "kv_GBps": 59.00787546806077
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 32,
+      "ctx": 400,
+      "reference": {
+        "gpu_us": 2047.677705725845,
+        "host_us": 1438.1555049999406,
+        "launches": 17,
+        "kv_GBps": 12.802014656260427
+      },
+      "kernel": {
+        "gpu_us": 413.3705882381492,
+        "host_us": 201.6637199994875,
+        "launches": 3,
+        "kv_GBps": 63.416219600262124
+      }
+    },
+    {
+      "layout": "qwen3.5-0.8b",
+      "rows": 32,
+      "ctx": 1000,
+      "reference": {
+        "gpu_us": 5086.556537334735,
+        "host_us": 3566.2445499997375,
+        "launches": 17,
+        "kv_GBps": 12.884158372952971
+      },
+      "kernel": {
+        "gpu_us": 1019.0001378605023,
+        "host_us": 160.65677499966569,
+        "launches": 3,
+        "kv_GBps": 64.31402466500124
+      }
+    }
+  ]
+}
