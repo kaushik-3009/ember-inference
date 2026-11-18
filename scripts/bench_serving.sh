@@ -47,7 +47,10 @@ case "$engine" in
   *) echo "unknown engine $engine" >&2; exit 2 ;;
 esac
 pid=$!
-trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null' EXIT
+# On exit: stop the server; if an engine step failed, keep its full log (with the traceback)
+# next to the results, since /tmp does not survive a WSL restart.
+trap 'kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  grep -q "engine step failed" "$log" 2>/dev/null && cp "$log" "bench/results/server_${label}_FAILED.log"' EXIT
 
 for _ in $(seq 1 600); do
   if curl -sf "http://127.0.0.1:$PORT/health" >/dev/null; then break; fi

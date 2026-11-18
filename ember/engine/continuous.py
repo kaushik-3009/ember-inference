@@ -248,7 +248,7 @@ class ContinuousBatchEngine(EngineBase):
         sch = self.scheduler
         for ss in list(sch.running):
             sch.finish(ss)
-            self._emit(ss.payload, "", [], "error")
+            self._emit(ss.payload, "", [], "error", err)
         while sch.waiting:
             seq: Seq = sch.waiting.popleft().payload
             self._finish_early(seq.req, seq.sink, "error", err)

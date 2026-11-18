@@ -169,7 +169,10 @@ def create_app(
 
         async def sse() -> AsyncIterator[bytes]:
             def chunk(
-                delta: dict[str, Any], finish: str | None, usage: dict[str, int] | None = None
+                delta: dict[str, Any],
+                finish: str | None,
+                usage: dict[str, int] | None = None,
+                error: str | None = None,
             ) -> bytes:
                 obj: dict[str, Any] = {
                     "id": rid, "object": "chat.completion.chunk", "created": created, "model": name,
@@ -177,6 +180,8 @@ def create_app(
                 }  # fmt: skip
                 if usage is not None:
                     obj["usage"] = usage
+                if error is not None:  # engine failure: say why, not just finish_reason=error
+                    obj["error"] = {"message": error, "type": "server_error"}
                 return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode()
 
             yield chunk({"role": "assistant", "content": ""}, None)
@@ -186,7 +191,7 @@ def create_app(
                 if out.finished:
                     usage = {"prompt_tokens": out.prompt_tokens, "completion_tokens": out.completion_tokens,
                              "total_tokens": out.prompt_tokens + out.completion_tokens}  # fmt: skip
-                    yield chunk({}, out.finish_reason, usage)
+                    yield chunk({}, out.finish_reason, usage, out.error)
             yield b"data: [DONE]\n\n"
 
         return StreamingResponse(

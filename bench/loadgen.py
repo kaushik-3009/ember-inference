@@ -239,6 +239,8 @@ async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Re
                     res.usage_reported = True
                     res.output_tokens = d["usage"].get("completion_tokens", 0)
                     res.prompt_tokens = d["usage"].get("prompt_tokens", 0)
+                if d.get("error"):
+                    res.error = str(d["error"].get("message"))[:200]
                 ch = d.get("choices") or []
                 if ch and ch[0].get("finish_reason"):
                     res.finish_reason = ch[0]["finish_reason"]

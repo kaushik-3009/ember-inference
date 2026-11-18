@@ -102,3 +102,34 @@ def test_cancel_frees_blocks(ours: Qwen3Model) -> None:
     engine._reap_cancelled()
     assert engine.allocator.num_used == 0
     assert outs[-1].finish_reason == "cancelled"
+
+
+def test_engine_failure_reports_the_exception_to_every_request(
+    ours: Qwen3Model, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F7: a failed step finishes running *and* waiting requests with finish_reason "error" and
+    the exception text, so a client-side benchmark log says why (not just that it failed)."""
+    import queue
+
+    engine = ContinuousBatchEngine(
+        ours, _Tok(), max_model_len=64, max_num_seqs=1, block_size=4, num_blocks=40,  # type: ignore[arg-type]
+    )  # fmt: skip
+
+    def boom(*a: object, **k: object) -> None:
+        raise RuntimeError("CUDA error: an illegal memory access was encountered")
+
+    monkeypatch.setattr(engine.model, "forward_paged", boom)
+    done: queue.Queue[RequestOutput] = queue.Queue()
+    for i in range(2):  # max_num_seqs=1: one running, one waiting when the step fails
+        engine.add_request(
+            Request(f"e{i}", [1, 2, 3], SamplingParams(temperature=0, max_tokens=5)),
+            lambda o: o.finished and done.put(o),
+        )
+    engine.start()
+    try:
+        outs = [done.get(timeout=30) for _ in range(2)]
+    finally:
+        engine.shutdown()
+    assert all(o.finish_reason == "error" for o in outs)
+    assert all(o.error is not None and "illegal memory access" in o.error for o in outs)
+    assert not engine.metrics.healthy

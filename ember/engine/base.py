@@ -89,7 +89,9 @@ class EngineBase:
         sink(RequestOutput(req.request_id, "", [], True, reason, len(req.prompt_ids), 0, err))
         self.metrics.finished(reason)
 
-    def _emit(self, s: Seq, text: str, ids: list[int], reason: str | None) -> None:
+    def _emit(
+        self, s: Seq, text: str, ids: list[int], reason: str | None, err: str | None = None
+    ) -> None:
         now = time.monotonic()
         if ids:
             if s.first_token_time is None:
@@ -104,7 +106,7 @@ class EngineBase:
             self.metrics.finished(reason)
         s.sink(
             RequestOutput(s.req.request_id, text, ids, reason is not None, reason,
-                          len(s.req.prompt_ids), s.n_generated)
+                          len(s.req.prompt_ids), s.n_generated, err)
         )  # fmt: skip
 
     def _accept(self, s: Seq, tok: int) -> None:
