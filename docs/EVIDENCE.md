@@ -924,7 +924,34 @@ Common to E-1 through E-4:
   without this change**. It passes alone. Cause: the budget comes from free GPU memory, which
   memory held by earlier golden tests in the same process and other Windows GPU apps reduce.
   Not fixed here.
-- Status: MEASURED; no mid-serving compiles remain in the measured workloads.
+- Status: MEASURED; no mid-serving compiles remain in the measured workloads. The golden
+  failure is fixed in E-18.
+
+### E-18: Golden tests failed on a too-small auto-sized KV pool; engine budget fixed, exactness tests use a fixed pool
+- Date: 2026-11-19. Same failure on `1a374dc` and `e797567` (E-17).
+- **Symptom.** In the full golden suite, an exactness test built an engine whose KV pool came
+  out at -45 or 0 blocks (a 512-token sequence needs 33) and raised. Which test failed varied
+  between runs (`test_greedy_serving_config`, then `test_paged_engine_fp16_kv_within_tie_budget`).
+  Each passes alone.
+- **What was measured** (a probe fixture printing GPU memory when the failing test started):
+  PyTorch had **2,432–2,560 MiB reserved but only 1,145–1,202 MiB allocated**; `mem_get_info`
+  reported 487–693 MiB free. Deleting an engine frees its memory (checked: allocated returns
+  to within 8 MiB; `gc.collect()` frees nothing more), so this is not a leak. It is PyTorch's
+  caching allocator keeping freed blocks from earlier tests.
+- **Two causes.**
+  1. The engines' default budget is `mem_get_info().free − 384 MiB`. `mem_get_info` counts
+     PyTorch's own cached-but-unused blocks as used, so ~1.3 GB of leftovers vanished from the
+     budget. Fix: `torch.cuda.empty_cache()` before measuring, in both engines. Test:
+     `tests/kernels/test_memory_budget.py` (fails on the old code for both engines).
+  2. Even with (1), the fp32 model (~2.4 GB of weights) on a 4 GB card shared with the Windows
+     desktop leaves a budget near zero, and what other apps hold varies from run to run. These
+     tests check exact output, not sizing. Fix: they use a fixed pool of 64 blocks
+     (`GOLDEN_POOL_BLOCKS`; the 16 longest cases need 60 at once, so nothing is preempted).
+     Auto-sizing keeps its own test (`pool-from-vram`).
+- **No effect on the server.** A Qwen3.5-0.8B server's pool at startup is the same with and
+  without (1): 1,157 blocks (18,512 tokens), 32 state slots. Earlier benchmark numbers stand.
+- **Gate:** all checks pass, golden included.
+- Status: FIXED.
 
 ## Pending runs
 

@@ -46,6 +46,10 @@ class StaticBatchEngine(EngineBase):
 
     def _default_budget(self) -> int:
         if self.model.device.type == "cuda":
+            # mem_get_info counts PyTorch's own cached-but-unused blocks as taken (leftovers
+            # from loading or earlier work: 1.3 GB in the golden suite), so return them to
+            # the driver first or the budget comes out too small (EVIDENCE E-18).
+            torch.cuda.empty_cache()
             free, _ = torch.cuda.mem_get_info(self.model.device)
             return max(int(free) - 384 * 2**20, 0)  # keep headroom for the allocator/fragmentation
         return 1 << 30

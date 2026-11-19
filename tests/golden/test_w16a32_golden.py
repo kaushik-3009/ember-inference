@@ -16,7 +16,7 @@ import torch
 
 from ember.generate import greedy_generate
 from ember.model.qwen3 import Qwen3Model
-from tests.golden.test_paged_engine import _first_diff, _run_all
+from tests.golden.test_paged_engine import GOLDEN_POOL_BLOCKS, _first_diff, _run_all
 from tests.golden.test_qwen3_golden import CASES, FIX, HERE, META, MODEL_DIR
 
 pytestmark = [pytest.mark.gpu, pytest.mark.weights]
@@ -89,5 +89,5 @@ def test_greedy_single_sequence(model16: Qwen3Model) -> None:
 
 def test_greedy_serving_config(model16: Any) -> None:
     """The default serving configuration: fp16 weights + fp16 KV, paged continuous batching."""
-    got, _ = _run_all(model16, torch.float16)
+    got, _ = _run_all(model16, torch.float16, GOLDEN_POOL_BLOCKS)
     _check_greedy(got, "W16A32 + fp16 KV, paged engine")

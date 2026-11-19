@@ -26,6 +26,11 @@ from tests.golden.test_qwen3_golden import CASES, META, MODEL_DIR, model
 pytestmark = [pytest.mark.gpu, pytest.mark.weights]
 
 __all__ = ["model"]
+# Exactness tests use a fixed KV pool, not one sized from free VRAM: on a 4 GB card shared with
+# the desktop, what is free depends on other apps and on earlier tests, and an auto-sized pool
+# came out at 0 blocks (EVIDENCE E-18). 64 blocks hold the 16 longest cases at once (60), so
+# nothing is preempted. Auto-sizing keeps its own test ("pool-from-vram").
+GOLDEN_POOL_BLOCKS = 64
 TOL = tomllib.loads((Path(__file__).parent / "tolerances.toml").read_text())["qwen3-0_6b"]
 
 
@@ -90,7 +95,7 @@ def test_paged_engine_fp32_kv_reproduces_golden_exactly(
 
 
 def test_paged_engine_fp16_kv_within_tie_budget(model: object) -> None:
-    got, _ = _run_all(model, torch.float16)
+    got, _ = _run_all(model, torch.float16, GOLDEN_POOL_BLOCKS)
     exempt, failures = [], []
     for c in CASES:
         j = _first_diff(got[c["index"]][: len(c["greedy"])], c["greedy"])
