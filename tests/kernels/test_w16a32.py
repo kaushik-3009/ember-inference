@@ -85,9 +85,10 @@ def test_rejects_wrong_dtypes() -> None:
 
 from ember.kernels.layout import is_kmajor, to_kmajor  # noqa: E402
 
-KMAJOR_SHAPES = [  # decode batch sizes at Qwen3.5 shapes, a ragged edge, prefill (dequant)
+KMAJOR_SHAPES = [  # decode batch sizes at Qwen3.5 shapes, a ragged edge, prefill tile brackets
     (1, 6144, 1024), (3, 1024, 3584), (8, 2048, 1024), (12, 1000, 1000), (24, 512, 1024),
-    (32, 1024, 2048), (130, 3584, 1024),
+    (32, 1024, 2048), (45, 16, 1024), (64, 2048, 1024), (130, 3584, 1024), (521, 1000, 1000),
+    (900, 1024, 3584),
 ]  # fmt: skip
 
 

@@ -186,7 +186,18 @@ def default_kmajor_config(m: int, n: int, k: int) -> TileConfig:
             if wide
             else TileConfig(32, 128, 32, 4, mode="kdot")
         )
-    return TileConfig(0, 0, 0, mode="dequant")
+    # Prefill sizes (EVIDENCE E-19, `bench/w16a32_prefill.py`): Triton tiles beat converting W
+    # to fp32 + cuBLAS by 1.22-1.64x per prefill step. lm_head only sees <= 32 rows (last
+    # tokens) in practice, so its prefill-size path stays unmeasured: dequant.
+    if wide:
+        return TileConfig(0, 0, 0, mode="dequant")
+    if m <= 48:
+        return TileConfig(32, 64, 16, 4, mode="kdot", split_k=1)
+    if m <= 64:
+        return TileConfig(64, 64, 32, 4, mode="kdot", split_k=1)
+    # Above 64 rows: 64x128x32 is within 1-3% of each M's best in the sweep, and within noise
+    # of 128x128x16 on whole 800-1000-token prefills.
+    return TileConfig(64, 128, 32, 4, mode="kdot", split_k=1)
 
 
 def default_config(m: int, n: int, k: int) -> TileConfig:
