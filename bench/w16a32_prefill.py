@@ -51,8 +51,7 @@ def main() -> None:
     ap.add_argument("--ms", type=int, nargs="+", default=[48, 64, 128, 256, 520, 1024])
     args = ap.parse_args()
     weights = {
-        name: to_kmajor((torch.randn(n, k, device="cuda") * 0.02).half())
-        for name, n, k, _ in STEP
+        name: to_kmajor((torch.randn(n, k, device="cuda") * 0.02).half()) for name, n, k, _ in STEP
     }
     results: list[dict[str, Any]] = []
     with ClockSampler() as clocks:

@@ -221,9 +221,33 @@ that your first real users would hit.
 same single fp16-KV tie on Qwen3 as before M4. New kernels change the *order* of additions,
 which changes the last bits of fp32 results, but no greedy choice flipped on our 50 prompts.
 
+## Prefill: measure before you write the kernel (E-19)
+
+The plan said "next: a flash-style prefill attention kernel". Before writing it, we timed each
+part of a prefill step. **Attention was only 3–6% of the time.** A perfect attention kernel
+would have saved almost nothing. The time was in:
+
+- **Matmuls, ~55%.** A quick roofline check: a 520-token prompt needs ~537 GFLOP of matmuls.
+  At this GPU's ~2.6 TFLOPS fp32 peak that's at least ~207 ms, and they took ~285 ms. So
+  they were already at ~73% of peak, and the only clear waste was converting every fp16 weight
+  to fp32 on each call before handing it to cuBLAS. Our own Triton matmul (which converts
+  inside the kernel, in registers) with larger tiles turned out faster at every prompt size.
+  Switching to it made long-prompt first-token latency **~10% lower** and long-prompt
+  throughput **~8% higher**, measured over 3 interleaved runs each.
+- **The DeltaNet chunked update, ~25%.** Its real arithmetic is small (~10–15 ms at peak),
+  but the PyTorch version runs ~133 tiny GPU operations per layer. So we wrote a fused Triton
+  kernel. It was correct, and **4× slower**. The compiled kernel explained why: Triton's fp32
+  matrix multiply on this GPU keeps whole tiles in registers, the tiles didn't fit, and the
+  compiler "spilled" over a thousand registers to slow memory. We kept the code for a redesign
+  and didn't ship it.
+
+Two lessons: profile first (the obvious target was the wrong one), and when a kernel is slow,
+look at what the compiler produced (registers, spills, shared memory) before guessing.
+
 ## What's left in M4
-- **Prefill** is untouched: a 520-token prompt still takes ~410 ms on Qwen3.5. It's GPU-bound,
-  so the next kernels are a flash-style prefill attention and a chunked DeltaNet prefill.
+- **Prefill**: a 520-token prompt now takes ~367 ms (forward pass). The DeltaNet prefill
+  kernel needs a redesign that avoids register spills; it's worth at most ~40 ms per such
+  prompt.
 - **KV capacity**: the graph pool's memory could be won back. For example, capture fewer
   buckets, or share more buffers between them.
 
@@ -248,3 +272,5 @@ which changes the last bits of fp32 results, but no greedy choice flipped on our
 13. Why did a `tl.constexpr` partition count cause no trouble in graphed steps but ~1 s
     stalls in mixed steps? Why did the stalls mostly disappear on later runs?
 14. Why did the before/after comparison need each server to start with an empty kernel cache?
+15. Attention is the famous prefill kernel. Why was it the wrong one to write first here?
+16. A kernel is correct but slower than PyTorch. What would you look at in the compiled kernel?

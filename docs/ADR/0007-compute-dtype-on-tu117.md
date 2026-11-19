@@ -66,3 +66,8 @@ The *math* should run in fp32.
   experiments. Concurrency numbers in M3 will be small, and they are reported as measured.
 - Open question for M4: whether the decode-shape GEMMs (M ≤ 32) beat cuBLAS fp32 with split-K or
   GEMV-specialized Triton kernels. To be measured, not assumed.
+- Update (M4, E-15 and E-19): answered for both ends. Decode shapes (M ≤ 32) use K-major
+  Triton GEMV/`kdot` kernels (E-15). Prefill shapes (M > 32) used to convert each fp16 weight to
+  fp32 and call cuBLAS fp32 ("dequant"); K-major Triton `kdot` tiles that convert in registers
+  are 1.22–1.64× faster per prefill step and are now the default, except for the vocab-wide
+  `lm_head` (E-19). cuBLAS fp32 remains in use only there.

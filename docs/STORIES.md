@@ -407,3 +407,30 @@ interviewer is likely to ask, plus short answers.
     (head dim, tile size, bucket, bool), never from per-step shapes.
   - *What would you check next?* Count each Triton kernel's compiled variants after a long
     serving run, for every kernel, not just attention.
+
+## S16. Profiling killed the planned kernel, and the kernel I did write lost to PyTorch
+
+- **Situation.** The M4 plan said the next step was a flash-style prefill attention kernel. A
+  520-token prompt took ~410 ms on Qwen3.5-0.8B.
+- **Task.** Make prefill faster, and spend the effort where the time actually goes.
+- **Action.**
+  - Timed every component of a prefill step first. **Attention was 3–6%**, so I dropped the
+    planned kernel. Matmuls were ~55% and the DeltaNet chunked update ~25%.
+  - Matmuls: a roofline check showed them at ~73% of fp32 peak already. The one visible waste
+    was converting fp16 weights to fp32 before every cuBLAS call. I swept 24 tile configs of
+    our existing Triton matmul across prompt sizes, scored by the whole prefill step: 1.22–1.64×
+    faster than dequant + cuBLAS. Then a 3-repeat interleaved serving A/B against main.
+  - DeltaNet: wrote a fused two-kernel chunked version. It was exact against both reference
+    forms (21 tests) and compiled nothing for new prompt lengths, but it was **4× slower**. The
+    compiled kernels showed why: 400–1,730 register spills, because fp32 `tl.dot` on Turing
+    keeps whole tiles in registers. A cleverer inverse made it slower still. I didn't ship it,
+    recorded it as a negative result, and kept the code on a branch.
+- **Result (E-19).** Long prompts: TTFT p50 −10% at both offline and 0.5 req/s, throughput +8%,
+  ranges not overlapping. Chat improved less (short prompts), decode unchanged, still exact.
+- **Follow-ups.**
+  - *Why not just write the attention kernel anyway?* It would have been a great story and a
+    3% gain. Measuring first redirected a day of work.
+  - *Why report the slower kernel?* A negative result with a cause (spills) saves the next
+    person the same day, and sets the ceiling: even a 2× kernel saves only ~10%.
+  - *How would you fix it?* Keep the state in shared memory and multiply smaller slices, so the
+    operands fit in registers; or wait for hardware with fp32-capable matrix units.

@@ -953,6 +953,99 @@ Common to E-1 through E-4:
 - **Gate:** all checks pass, golden included.
 - Status: FIXED.
 
+### E-19: Where Qwen3.5 prefill time goes; prefill matmuls on Triton tiles (long-prompt TTFT −10%, throughput +8%); a first DeltaNet prefill kernel was 4× slower
+- Date: 2026-11-19. Model and hardware as E-15 (Qwen3.5-0.8B, fp16 weights and KV, GTX 1650).
+- **(a) Profile of one prefill step by component.** Every model-level function wrapped with a
+  synchronize before and after (prefill is GPU-bound, so this attributes GPU time; the syncs
+  add some overhead, so totals are ~20% above clean timings). Script kept in the session, not
+  committed; the clean numbers below are what to cite.
+
+  | Prompt | linear projections | MLP | DeltaNet chunked rule | attention | rest |
+  |---|---|---|---|---|---|
+  | 128 | 23% | 17% | 28% | 3% | 29% (norms, conv, RoPE, glue) |
+  | 520 | 28% | 28% | 23% | 3% | 18% |
+  | 1,000 | 29% | 27% | 24% | 6% | 14% |
+
+  - **Attention is 3–6% of prefill.** A flash-prefill attention kernel, first on the M4 plan,
+    would save at most that. It is dropped from M4.
+  - Matmuls are ~55%. Roofline for a 520-token prompt: ~516 M body parameters × 2 × 520 ≈
+    537 GFLOP, ≥ 207 ms at the measured 2.6 TFLOPS fp32 peak (E-4); they took ~285 ms, i.e.
+    already ~73% of peak. The visible waste was the "dequant" path (M3.5, E-12) for M > 32:
+    convert each fp16 weight to fp32 in slices on every call, then cuBLAS fp32.
+  - The PyTorch chunked DeltaNet rule: ~30 GFLOP of real work per 520-token prompt (≈ 10–15
+    ms at peak) took ~95 ms over 18 layers, in **133 GPU ops per layer** (copies/transposes,
+    two batched triangular solves, small matmuls).
+- **(b) Matmul tiles for prefill sizes.** `python -m bench.w16a32_prefill` at `c1e7182`: every
+  linear of a Qwen3.5 prefill step, 24 K-major `kdot` tiles vs dequant, scored by the step
+  total. Raw: `bench/results/w16a32_prefill_20261119T052041Z.json`.
+
+  | M (prompt tokens) | dequant + cuBLAS, ms/step | best tile | ms/step | speedup |
+  |---|---|---|---|---|
+  | 48 | 52.5 | 32×64×16 | 42.1 | 1.25× |
+  | 64 | 50.4 | 64×64×32 | 30.8 | 1.64× |
+  | 128 | 65.9 | 128×64×32 (64×128×32: 54.6) | 54.1 | 1.22× |
+  | 256 | 130.3 | 64×128×32 | 97.9 | 1.33× |
+  | 520 | 279.7 | 64×128×32 | 227.3 | 1.23× |
+  | 1,024 | 465.1 | 128×128×16 (64×128×32: 393.2) | 381.1 | 1.22× |
+
+  - Rule now in `default_kmajor_config`: M ≤ 48 → 32×64×16, ≤ 64 → 64×64×32, else
+    64×128×32, split-K off. The vocab-wide `lm_head` keeps dequant above 32 rows (at prefill
+    it only sees the last tokens, so that path was not measured).
+  - These tiles run at ~2.4 TFLOPS on the MLP shapes, close to the fp32 peak.
+  - Whole prefill forward, same process, new tiles vs dequant (median of 9):
+    64 tokens 99.3 → 93.0 ms (1.07×), 128: 115.0 → 103.4 (1.11×), 256: 200.3 → 168.5
+    (1.19×), 520: 414.8 → 366.6 (1.13×), 1,000: 674.3 → 650.9 (1.04×). The gain at 1,000 is
+    smaller than the matmul sweep predicts; 128×128×16 and 64×128×32 were within ±2% of each
+    other there, and the gap was not investigated.
+  - Tests: four prefill shapes added to `test_kmajor_matches_fp64` (one per tile bracket,
+    ragged sizes included).
+- **(c) Serving A/B.** `EMBER_MODEL=qwen3.5-0.8b scripts/bench_repeat.sh pftiles 3 inf 0.5 --
+  "model=qwen3.5-0.8b src=$HOME/ember-base" -- "model=qwen3.5-0.8b"` at `c1e7182`; c1 = `813e918`
+  (main before this change), c2 = this change. Raw: `bench/results/loadgen_pftiles-*`.
+  Median [min..max] of 3.
+
+  | Workload | Metric | before (dequant) | Triton tiles |
+  |---|---|---|---|
+  | long, offline | output tok/s | 126.7 [116.3..127.2] | **137.3** [136.8..138.0] |
+  | | TTFT p50 ms | 6,678 [6,648..7,284] | **6,007** [5,992..6,036] |
+  | | TTFT p99 ms | 13,490 [13,412..14,528] | **12,208** [12,164..12,242] |
+  | long, 0.5 req/s | TTFT p50 ms | 448.2 [447.6..474.7] | **397.4** [395.4..441.0] |
+  | | TTFT p99 ms | 1,414.6 [1,354.8..1,416.3] | **1,270.9** [1,208.7..1,329.7] |
+  | chat, offline | output tok/s | 362.1 [295.6..367.1] | 378.8 [342.9..379.0] |
+  | | TTFT p50 ms | 2,418 [2,148..3,709] | 2,108 [2,058..2,538] |
+  | chat, 0.5 req/s | TTFT p50 ms | 206.6 [171.3..330.6] | 170.3 [161.5..192.9] |
+  | | TTFT p99 ms | 641.0 [579.5..760.6] | 701.8 [545.8..721.9] |
+  | | TPOT p50 ms | 19.0 [18.4..23.1] | 18.9 [18.3..19.0] |
+
+  - Long prompts: ~8% more throughput and ~10% lower TTFT at both rates, ranges not
+    overlapping. Chat: offline throughput +5% and TTFT p50 lower, but the ranges overlap
+    (chat prompts are short, so prefill matmuls are a smaller share). Chat TTFT p99 at 0.5
+    req/s: no difference within noise. Decode (TPOT) unchanged, as expected (M ≤ 32 untouched).
+  - Baseline repeat 2 was slow on every workload (system noise; it is the min of most c1
+    ranges). In that run one long-prompt request failed on the client with `ReadError('')`
+    (connection dropped; status 0; nothing in the server log; every other request of the run
+    succeeded). This is **not** the E-14(e) signature (a sticky CUDA error that failed all later
+    requests), and it was on the baseline code. Not investigated further.
+- **(d) Negative result: a first Triton chunked-DeltaNet prefill kernel was 4× slower than
+  PyTorch.** Two kernels (per-chunk prep with the 64×64 triangular inverse in registers; a
+  sequential scan with the state in registers) matched the chunked reference and the
+  token-by-token recurrence (21 tests, rtol 1e-4), and compiled nothing for new prompt
+  lengths. But at T = 520 one layer took 17.2 ms vs 4.4 ms for the reference (T = 16: 2.1 vs
+  1.6 ms).
+  - Cause, from the compiled kernels: fp32 `tl.dot` on Turing (no tensor-core path for fp32)
+    holds whole operand tiles in registers. Both kernels **spilled 400–1,730 registers** (prep:
+    64 regs, 1,730 spills at 4 warps; scan: 255 regs, 428 spills at its best config). The first
+    prep version also needed 96 KB of shared memory (TU117 has 64 KB) until the head dim was
+    streamed in 32-wide slices.
+  - Replacing the 63-step forward substitution with the product form of the inverse,
+    (I+N)⁻¹ = (I−N)(I+N²)(I+N⁴)…, made prep slower (6.7 → 13.3 ms): more dots, more spills.
+  - Ceiling if fixed: ~1.6 GFLOP per layer at T = 520; a kernel at 2× the reference would save
+    ~40 ms per 520-token prompt (~10%). Not wired in; the code is kept on branch
+    `wip/deltanet-prefill-kernel` for a spill-free redesign (state in shared memory, smaller
+    operand slices).
+- **Gate at this commit:** all checks pass (see commit).
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |

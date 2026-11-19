@@ -166,3 +166,7 @@ matters a lot (chapter 01).
 **Cold vs warm cache (kernels).** Triton saves compiled kernels on disk. A warm cache makes later runs fast and can hide compile stalls that a fresh deployment would hit.
 
 **Step trace.** Ember's optional per-step log (`EMBER_STEP_TRACE`): rows, prompt tokens, and host launch / GPU wait / accept times for every engine step.
+
+**Register spill.** When a GPU kernel needs more registers than a thread can have, the compiler stores the extra values in (much slower) local memory. Many spills can make a kernel slower than the library it was meant to beat (E-19).
+
+**Roofline (check).** The fastest a piece of work could possibly run: its FLOPs divided by the peak FLOP rate, or its bytes divided by the peak memory bandwidth, whichever is larger. Comparing a measured time to it tells you how much room is left.

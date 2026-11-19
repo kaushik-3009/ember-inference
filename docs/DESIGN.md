@@ -390,7 +390,10 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   long-prompt offline throughput, light-load TPOT p50 ~5× lower; still 50/50 exact. Costs:
   KV pool −33% (graph pool + scratch reserve). A light-load TTFT tail (mid-serving JIT
   compiles of the attention kernel) was found and fixed in `e9cb081` (E-16).
-  Remaining: flash prefill, chunked DeltaNet prefill, fused add+RMSNorm / RoPE.
+  Prefill (E-19): attention is only 3-6% of a Qwen3.5 prefill, so flash prefill is dropped;
+  prefill matmuls moved from fp32 dequant + cuBLAS to Triton tiles (long-prompt TTFT -10%,
+  throughput +8%); a first chunked DeltaNet prefill kernel was 4x slower (register spills) and
+  is not used. Remaining: a spill-free DeltaNet prefill kernel, fused add+RMSNorm / RoPE.
 - [ ] **M5 — Prefix caching + chunked prefill + scheduling policies.** Chain-hash prefix cache with
   refcount/COW/LRU, **DeltaNet state snapshots at block boundaries** (interval traded against
   memory; ADR), chunked prefill with a configurable token budget, swap preemption, SPF and
