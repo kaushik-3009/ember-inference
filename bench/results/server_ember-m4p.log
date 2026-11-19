@@ -1,0 +1,2 @@
+INFO:ember.engine:profiled activation peak: 253 MiB; CUDA graph pool 46 MiB
+INFO:ember.engine:paged KV: 809 blocks x 16 tokens (torch.float16) = 1418 MiB, 12944 tokens; activations reserved 324 MiB

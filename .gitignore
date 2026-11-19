@@ -11,3 +11,4 @@ models/
 bench/results/raw/
 .nsys-rep
 *.ncu-rep
+.hypothesis/

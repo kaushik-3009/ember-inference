@@ -1046,6 +1046,67 @@ Common to E-1 through E-4:
 - **Gate at this commit:** all checks pass (see commit).
 - Status: MEASURED.
 
+### E-20: Ember (M4) vs llama.cpp on the E-8 workloads: 3.4× the offline throughput and the SLO held at every tested rate; llama.cpp still has 2–2.5× lower light-load TTFT
+- Date: 2026-11-19. Ember at `76bd231` (clean: M4 + E-19 prefill tiles), Qwen3-0.6B, fp16-stored
+  weights (fp32 math, W16A32), fp16 KV, serving defaults (`--max-batch-size 8 --max-model-len
+  1024`, up to 32 running sequences). llama.cpp: the same build as E-8 (`d3c3e24`, CUDA 12.4,
+  sm_75), same command (`--parallel 8 --ctx-size 8192 --cont-batching`, f16 GGUF). GPU, driver,
+  OS as E-1. Machine otherwise idle.
+- Command: `ENGINES='ember llamacpp' scripts/bench_compare.sh m4p` (rates inf, 0.25, 0.5, 1, 2).
+  Workloads identical to E-8 (same seeds; chat: prompt median 120, output median ~128; long:
+  prompt median 520, 64 output tokens). All **640/640 requests succeeded**. One run per point.
+  Raw: `bench/results/loadgen_{ember,llamacpp}-m4p_*.json`.
+
+  | Workload @ rate | Ember tok/s | llama.cpp tok/s | Ember TTFT p50 / p99 ms | llama.cpp TTFT p50 / p99 ms | Ember TPOT p50 / p99 ms | llama.cpp TPOT p50 / p99 ms |
+  |---|---|---|---|---|---|---|
+  | chat offline | **466.4** | 135.4 | **1,859 / 2,799** | 12,286 / 31,464 | **39.0 / 75.4** | 46.2 / 80.7 |
+  | chat @0.25 | 46.3 | 44.3 | 189 / 664 | **97 / 279** | **14.7 / 21.2** | 28.2 / 56.4 |
+  | chat @0.5 | 89.4 | 81.5 | 129 / 619 | **90 / 248** | **16.5 / 22.3** | 40.3 / 51.8 |
+  | chat @1 | 164.0 | 138.5 | 119 / **421** | 122 / 1,937 | **18.9 / 23.7** | 40.7 / 58.8 |
+  | chat @2 | **269.9** | 182.8 | **143 / 432** | 1,520 / 5,923 | **26.1 / 33.0** | 34.6 / 39.7 |
+  | long offline | **139.1** | 40.6 | **5,202 / 13,010** | 21,798 / 47,657 | 118.3 / **149.7** | 113.2 / 190.2 |
+  | long @0.25 | 19.7 | 19.7 | 358 / 1,072 | **157 / 473** | **14.8 / 28.7** | 17.5 / 44.3 |
+  | long @0.5 | 38.9 | 38.8 | 337 / 1,011 | **135 / 375** | **18.6 / 35.3** | 22.2 / 39.9 |
+  | long @1 | 74.6 | 72.3 | 341 / 936 | **109 / 306** | **26.4** / 58.1 | 27.2 / **53.8** |
+  | long @2 | 129.3 | 126.4 | 488 / 1,319 | **158** / 1,374 | 56.0 / 91.0 | **43.7 / 53.9** |
+
+- **SLO** (E-8 definition, unchanged: p99 TTFT ≤ 2 s and p99 TPOT ≤ 100 ms; highest tested rate
+  that meets it):
+
+  | Engine | chat | long |
+  |---|---|---|
+  | Ember M2 (E-8) | none | none |
+  | Ember M3 (E-10) | 0.5 req/s | none |
+  | **Ember M4 (this entry)** | **≥ 2 req/s** (highest tested) | **≥ 2 req/s** |
+  | llama.cpp (this entry) | 1 req/s (p99 TTFT 1,937 ms; 2 req/s: 5,923 ms ✗) | ≥ 2 req/s |
+  | llama.cpp (E-8) | 0.5 req/s (1 req/s: 2,005 ms ✗) | ≥ 2 req/s |
+
+  llama.cpp's chat result moved from 0.5 to 1 req/s between E-8 and here on a 2.005 vs 1.937 s
+  margin: noise-level, same build and command.
+- **Fairness check: more llama.cpp slots.** `--parallel 8` caps llama.cpp at 8 concurrent
+  sequences, while Ember runs up to 32. Re-run with `LLAMA_PARALLEL=16` (ctx 16,384), offline
+  and 2 req/s (raw: `loadgen_llamacpp-m4p-p16_*`): chat offline **109.1** tok/s (TPOT p50 102.2
+  ms), chat @2 150.1 tok/s (TTFT p99 5,099 ms), long offline 40.5, long @2 127.3. Every number
+  is the same or worse than with 8 slots, so 8 is llama.cpp's better setting on this GPU and
+  the comparison above uses it. 32 slots × 1,024 tokens of f16 KV would not fit in 4 GiB.
+- **Reading.**
+  - Ember wins offline throughput by 3.4× (chat and long) and decode speed at light load
+    (TPOT p50 14.7 vs 28.2 ms at chat 0.25 req/s), and holds the SLO at every tested rate.
+    The drivers are M3 (continuous batching, up to 32 sequences) and M4 (CUDA graphs, decode
+    kernels): E-10, E-15.
+  - **llama.cpp wins first-token latency at light load**: TTFT p50 2–2.5× lower on long
+    prompts (135 vs 337 ms at 0.5 req/s), and p99 about half on chat. That is prefill speed:
+    E-8 estimated ~4.6 TFLOPS effective for llama.cpp's fp16 prefill, above the 2.6 TFLOPS fp32
+    peak Ember's W16A32 design is limited to (ADR-0007, E-19).
+  - Against E-8 (M2), Ember's chat offline throughput went 47.0 → 466.4 tok/s (9.9×) and chat
+    p99 TTFT at 0.25 req/s 25,141 → 664 ms.
+- Limitations: one run per point (E-11 measured ±25% run-to-run drift for host-bound configs;
+  the throughput gaps here are 3×, far outside that, the light-load TTFT gaps 2–2.5×). Precision
+  differs (Ember computes in fp32 with fp16-stored weights; llama.cpp in fp16). 32 requests per
+  point, synthetic prompts, laptop GPU with unlocked clocks. This is a system comparison on this
+  GPU, not representative of llama.cpp on GPUs with fast fp16.
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |

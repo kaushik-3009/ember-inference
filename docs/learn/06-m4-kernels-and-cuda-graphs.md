@@ -274,3 +274,16 @@ look at what the compiler produced (registers, spills, shared memory) before gue
 14. Why did the before/after comparison need each server to start with an empty kernel cache?
 15. Attention is the famous prefill kernel. Why was it the wrong one to write first here?
 16. A kernel is correct but slower than PyTorch. What would you look at in the compiled kernel?
+
+## Where Ember stands after M4 (E-20)
+
+We re-ran the exact M2 race (same prompts, same client, same llama.cpp build) with today's
+Ember. In M2, llama.cpp was 2.5× faster on throughput. Now **Ember has 3.4× llama.cpp's
+offline throughput** (chat 466 vs 135 tokens/s), generates each token about twice as fast at
+light load, and keeps the latency target up to the highest load tested, where llama.cpp falls
+behind. We also checked we weren't handicapping llama.cpp: giving it 16 parallel slots instead
+of 8 made it slower, not faster.
+
+llama.cpp still answers the *first* token 2–2.5× sooner at light load. That's prefill, which
+for llama.cpp runs in fp16 and for Ember in fp32 (the trade-off from M0). Winning one metric
+while losing another is normal; reporting both is the point.
