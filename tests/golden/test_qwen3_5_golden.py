@@ -125,11 +125,18 @@ def _greedy_failures(model: Qwen35Model, tie_margin: float) -> tuple[list[str], 
     return failures, ties
 
 
-@pytest.mark.parametrize("precision", ["fp32", "w16a32"])
+@pytest.mark.parametrize("precision", ["fp32", "fp32_kernel", "w16a32"])
 def test_logits_match_hf(precision: str) -> None:
+    """fp32 runs the PyTorch DeltaNet reference (bit-exact vs HF, E-13); fp32_kernel runs the
+    fused Triton prefill kernel, which sums in a different order (E-21). Serving uses the kernel."""
     tol = TOLS[precision]
-    model = _model(torch.float32 if precision == "fp32" else torch.float16)
-    worst_last, worst_topk, top1_changes = _logit_errors(model)
+    model = _model(torch.float16 if precision == "w16a32" else torch.float32)
+    use_kernel = model.deltanet_kernel
+    model.deltanet_kernel = precision != "fp32"
+    try:
+        worst_last, worst_topk, top1_changes = _logit_errors(model)
+    finally:
+        model.deltanet_kernel = use_kernel
     assert worst_last <= tol["logits_max_abs"]
     assert worst_topk <= tol["logits_max_abs"]
     assert top1_changes <= tol.get("max_top1_changes", 0)

@@ -37,6 +37,15 @@ tie_margin = 0.05
 logits_max_abs = 1e-4
 max_tie_exemptions = 0
 
+[qwen3_5-0_8b.fp32_kernel]
+# fp32 weights with the fused DeltaNet prefill kernel (M4, EVIDENCE E-21). The kernel computes
+# the chunked delta rule in a different order (16-token chunks, product-form inverse), so it is
+# not bit-exact: measured 2026-11-19 max|diff| 1.38e-4 (last position) / 6.7e-5 (top-k), 0 top-1
+# changes; greedy 50/50 exact single-sequence and in the paged engine. The "fp32" entry above
+# keeps gating the PyTorch reference at 1e-4. Bound: ~4x measured, as for W16A32.
+logits_max_abs = 5e-4
+max_top1_changes = 0
+
 [qwen3_5-0_8b.w16a32]
 # fp16-stored weights, fp32 compute. Measured 2026-11-17 (E-13): max|diff| 3.96e-5 (last
 # position) / 8.11e-5 (top-k, all positions), 0 top-1 changes, greedy 50/50 with 0 exemptions.

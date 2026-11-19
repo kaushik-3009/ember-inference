@@ -461,6 +461,18 @@ class Qwen35Model:
         and `rec` [1, H, Dk, Dv] (views into the owner's state) in place. -> [T, Hv, Dv]."""
         t = mixed.shape[0]
         mixed = causal_conv1d(mixed.T, lw.conv1d, conv_state, fresh).T  # [T, conv_dim]
+        c = self.config
+        if self._prefill_kernel_ok(rec, t, fresh):
+            # Fused chunked prefill (M4, E-21): two Triton launches per layer instead of the
+            # PyTorch chunked reference; the state is updated in place.
+            from ember.kernels import deltanet_prefill
+
+            g = -lw.a_log.float().exp() * F.softplus(a.float() + lw.dt_bias)
+            out = deltanet_prefill.gdn_prefill(
+                mixed.contiguous(), g, b.float().sigmoid(), rec[0],
+                c.lin_num_k_heads, c.lin_k_dim, c.lin_v_dim,
+            )  # fmt: skip
+            return out.to(mixed.dtype)
         q, k, v, g, beta = self._dn_inputs(lw, mixed, b, a, 1)
         if t == 1 and not fresh:
             out, new_rec = gated_delta_rule_recurrent(q, k, v, g, beta, rec)
@@ -468,6 +480,16 @@ class Qwen35Model:
             out, new_rec = gated_delta_rule_chunked(q, k, v, g, beta, rec)
         rec.copy_(new_rec)
         return out[0]
+
+    def _prefill_kernel_ok(self, rec: torch.Tensor, t: int, fresh: bool) -> bool:
+        """Whether `_dn_sequence` may use the fused prefill kernel for this call."""
+        if not (self.deltanet_kernel and rec.is_cuda and (t > 1 or fresh)):
+            return False
+        from ember.kernels.deltanet_prefill import supported
+
+        c = self.config
+        ok_rec = rec.dtype == torch.float32 and rec.is_contiguous()
+        return ok_rec and supported(c.lin_k_dim, c.lin_v_dim)
 
     def _dn_out(self, lw: DeltaNetWeights, core: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
         c = self.config

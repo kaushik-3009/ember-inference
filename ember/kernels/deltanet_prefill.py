@@ -34,7 +34,10 @@ import torch
 import triton
 import triton.language as tl
 
-CHUNK = 64
+# 16-token chunks: with fp32 tl.dot on Turing (FMA, whole operand tiles in registers), 64-token
+# chunks spilled 400-1,730 registers and ran 4x slower than PyTorch; 16 removes the spills
+# (sweep in EVIDENCE E-21).
+CHUNK = 16
 
 
 @triton.jit(do_not_specialize=["T", "n_chunks"])  # type: ignore[untyped-decorator]
@@ -201,12 +204,12 @@ def gdn_prefill(
         mixed, g, beta, w, u, qs, ks, intra, dec,
         t, n_chunks, mixed.stride(0), g.stride(0), 0, qk, 2 * qk, k_dim**-0.5, eps,
         HV_PER_K=hv // num_k_heads, DK=k_dim, DV=v_dim, C=CHUNK, BK=min(32, k_dim, v_dim), LOG2_C=CHUNK.bit_length() - 1,
-        num_warps=4, num_stages=1,
+        num_warps=8, num_stages=1,
     )  # fmt: skip
     bv = min(block_v, v_dim)
     _gdn_scan_kernel[(hv, v_dim // bv)](
         w, u, qs, ks, intra, dec, state, out,
         t, n_chunks, hv * v_dim,
-        DK=k_dim, DV=v_dim, BV=bv, C=CHUNK, num_warps=4, num_stages=1,
+        DK=k_dim, DV=v_dim, BV=bv, C=CHUNK, num_warps=8, num_stages=1,
     )  # fmt: skip
     return out
