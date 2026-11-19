@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 700" width="900" height="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#495057"/>
+    </marker>
+  </defs>
+  <style>
+    .t { font-size: 14px; font-weight: 600; fill: #212529; text-anchor: middle; }
+    .s { font-size: 11.5px; fill: #495057; text-anchor: middle; }
+    .h { font-size: 12px; font-weight: 700; fill: #495057; letter-spacing: .06em; }
+    .l { font-size: 11px; fill: #495057; }
+    .box { fill: #fff; stroke: #adb5bd; stroke-width: 1.2; }
+    .panel { fill: #f8f9fa; stroke: #dee2e6; stroke-width: 1.2; }
+    .k { fill: #f3f0ff; stroke: #6741d9; stroke-width: 1.4; }
+    .m { fill: #fff4e6; stroke: #e8590c; stroke-width: 1.4; }
+    .ar { stroke: #495057; stroke-width: 1.5; fill: none; marker-end: url(#a); }
+  </style>
+
+  <rect x="0" y="0" width="900" height="700" rx="14" fill="#ffffff"/>
+
+  <!-- clients -->
+  <rect class="box" x="330" y="20" width="240" height="52" rx="8"/>
+  <text class="t" x="450" y="42">Clients</text>
+  <text class="s" x="450" y="60">OpenAI-style /v1/chat/completions</text>
+  <path class="ar" d="M450 72 V100"/>
+  <text class="l" x="460" y="91">HTTP · SSE stream</text>
+
+  <!-- server -->
+  <rect class="box" x="120" y="102" width="660" height="52" rx="8"/>
+  <text class="t" x="450" y="124">Server (FastAPI)</text>
+  <text class="s" x="450" y="142">tokenize · chat template · backpressure · stream tokens back</text>
+
+  <!-- engine panel -->
+  <rect class="panel" x="40" y="196" width="820" height="138" rx="12"/>
+  <text class="h" x="58" y="218">ENGINE THREAD · ONE STEP PER LOOP</text>
+
+  <path class="ar" d="M147 154 V240"/>
+  <text class="l" x="155" y="180">request queue</text>
+  <path class="ar" d="M753 240 V156"/>
+  <text class="l" x="680" y="180">new tokens</text>
+
+  <rect class="box" x="60" y="242" width="174" height="70" rx="8"/>
+  <text class="t" x="147" y="268">Scheduler</text>
+  <text class="s" x="147" y="286">token budget</text>
+  <text class="s" x="147" y="301">admit · preempt</text>
+
+  <rect class="box" x="262" y="242" width="174" height="70" rx="8"/>
+  <text class="t" x="349" y="268">Block allocator</text>
+  <text class="s" x="349" y="286">paged KV blocks</text>
+  <text class="s" x="349" y="301">DeltaNet state slots</text>
+
+  <rect class="box" x="464" y="242" width="174" height="70" rx="8"/>
+  <text class="t" x="551" y="268">Step runner</text>
+  <text class="s" x="551" y="286">decode-only: CUDA graph</text>
+  <text class="s" x="551" y="301">with prefill: eager</text>
+
+  <rect class="box" x="666" y="242" width="174" height="70" rx="8"/>
+  <text class="t" x="753" y="268">Sampler</text>
+  <text class="s" x="753" y="286">batched across</text>
+  <text class="s" x="753" y="301">all running requests</text>
+
+  <path class="ar" d="M234 277 H260"/>
+  <path class="ar" d="M436 277 H462"/>
+  <path class="ar" d="M638 277 H664"/>
+
+  <!-- model panel -->
+  <path class="ar" d="M551 312 V374"/>
+  <text class="l" x="560" y="350">forward pass</text>
+  <rect class="panel" x="40" y="376" width="820" height="150" rx="12"/>
+  <text class="h" x="58" y="398">MODEL · QWEN3 (28 ATTENTION LAYERS) · QWEN3.5 (18 GATED DELTANET + 6 GATED ATTENTION)</text>
+
+  <rect class="k" x="60" y="418" width="240" height="84" rx="8"/>
+  <text class="t" x="180" y="446">W16A32 GEMM</text>
+  <text class="s" x="180" y="466">fp16 weights, fp32 math</text>
+  <text class="s" x="180" y="482">K-major tiles for decode and prefill</text>
+
+  <rect class="k" x="330" y="418" width="240" height="84" rx="8"/>
+  <text class="t" x="450" y="446">Paged decode attention</text>
+  <text class="s" x="450" y="466">reads K/V blocks via block table</text>
+  <text class="s" x="450" y="482">online softmax, split context</text>
+
+  <rect class="k" x="600" y="418" width="240" height="84" rx="8"/>
+  <text class="t" x="720" y="446">Gated DeltaNet</text>
+  <text class="s" x="720" y="466">fused recurrent decode</text>
+  <text class="s" x="720" y="482">fused chunked prefill</text>
+
+  <!-- memory -->
+  <path class="ar" d="M450 526 V568" marker-start="url(#a)"/>
+  <text class="l" x="460" y="552">read / write</text>
+  <rect class="m" x="40" y="570" width="820" height="62" rx="12"/>
+  <text class="t" x="450" y="596">GPU memory · 4 GB</text>
+  <text class="s" x="450" y="616">fp16 weights · paged KV cache · DeltaNet recurrent-state pool · CUDA graph pool</text>
+
+  <!-- legend -->
+  <rect class="k" x="40" y="656" width="16" height="16" rx="3"/>
+  <text class="l" x="64" y="668">custom Triton kernel</text>
+  <rect class="m" x="200" y="656" width="16" height="16" rx="3"/>
+  <text class="l" x="224" y="668">device memory</text>
+</svg>

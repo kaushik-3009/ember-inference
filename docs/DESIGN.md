@@ -392,8 +392,11 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   compiles of the attention kernel) was found and fixed in `e9cb081` (E-16).
   Prefill (E-19): attention is only 3-6% of a Qwen3.5 prefill, so flash prefill is dropped;
   prefill matmuls moved from fp32 dequant + cuBLAS to Triton tiles (long-prompt TTFT -10%,
-  throughput +8%); a first chunked DeltaNet prefill kernel was 4x slower (register spills) and
-  is not used. Remaining: a spill-free DeltaNet prefill kernel, fused add+RMSNorm / RoPE.
+  throughput +8%); a first chunked DeltaNet prefill kernel was 4x slower (register spills).
+  E-21: a sweep of chunk size / slice / warps found a spill-free shape (16-token chunks, 8
+  warps); the fused prefill kernel is now 2.6-6.3x faster per layer than the PyTorch chunked
+  rule and serves by default (fp32 logits within 1.4e-4 of HF, greedy 50/50 exact; the PyTorch
+  path is still gated bit-exact). Remaining: fused add+RMSNorm / RoPE.
 - [ ] **M5 — Prefix caching + chunked prefill + scheduling policies.** Chain-hash prefix cache with
   refcount/COW/LRU, **DeltaNet state snapshots at block boundaries** (interval traded against
   memory; ADR), chunked prefill with a configurable token budget, swap preemption, SPF and

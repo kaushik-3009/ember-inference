@@ -252,7 +252,7 @@ footer a, p a { color: var(--ember); }
         <div class="seg attn" style="flex-grow:3" title="attention 3%">3%</div>
         <div class="seg rest" style="flex-grow:18">other 18%</div>
       </div>
-      <div class="callout"><p><b>Attention was 3% of the time.</b> Instead, the matmuls (56%) moved to re-tiled Triton kernels: 1.22–1.64× faster per prefill step. A fused DeltaNet kernel came out exact but 4× slower because of register spills, and was not shipped.</p></div>
+      <div class="callout"><p><b>Attention was 3% of the time.</b> Instead, the matmuls (56%) moved to re-tiled Triton kernels: 1.22–1.64× faster per prefill step. The first fused DeltaNet kernel was 4× <i>slower</i> than PyTorch (register spills). A sweep of 36 compiled variants found a spill-free shape (16-token chunks, 8 warps): the second version is <b>2.6–6.3× faster</b> per layer, and the whole prefill pass 1.12–1.69× faster, with greedy output unchanged.</p></div>
       <div class="grid2">
         <div class="bars" data-bars data-max="500">
           <div class="src">Long prompts, TTFT p50 at 0.5 req/s (ms)</div>
@@ -313,8 +313,8 @@ footer a, p a { color: var(--ember); }
     <div class="panel">
       <div class="cells" id="cells"></div>
       <div class="facts">
-        <div><div class="big new num">373</div><div class="src">tests in four tiers: CPU, integration, GPU kernels, real-weight golden</div></div>
-        <div><div class="big new num">bit-exact</div><div class="src">fp32 forward pass vs transformers, Qwen3 and Qwen3.5</div></div>
+        <div><div class="big new num">395</div><div class="src">tests in four tiers: CPU, integration, GPU kernels, real-weight golden</div></div>
+        <div><div class="big new num">bit-exact</div><div class="src">fp32 PyTorch forward pass vs transformers, Qwen3 and Qwen3.5 (the fused DeltaNet prefill kernel: within 1.4e-4, same tokens)</div></div>
         <div><div class="big new num">20</div><div class="src">evidence entries, each with command, commit and raw data</div></div>
       </div>
     </div>
@@ -323,7 +323,7 @@ footer a, p a { color: var(--ember); }
   <footer>
     <span class="eyebrow">Ember</span>
     <span>Python, PyTorch and Triton. Models: Qwen3-0.6B and Qwen3.5-0.8B (Gated DeltaNet hybrid). GPU: GTX 1650 Ti, 4 GB.</span>
-    <span>Every number on this page comes from the project's evidence log (entries E-8 to E-20), where each one has its command, commit and raw results. Source: <a href="https://github.com/kaushik-3009/ember" target="_blank" rel="noopener">github.com/kaushik-3009/ember</a> (private).</span>
+    <span>Every number on this page comes from the project's evidence log (entries E-8 to E-21), where each one has its command, commit and raw results. Source: <a href="https://github.com/kaushik-3009/ember" target="_blank" rel="noopener">github.com/kaushik-3009/ember</a> (private).</span>
   </footer>
 </div>
 

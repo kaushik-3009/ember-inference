@@ -43,37 +43,41 @@ def _time(fn: Callable[[], Any], iters: int = 20) -> float:
     return statistics.median(ts)
 
 
+def _measure(t: int) -> dict[str, Any]:
+    mixed = torch.randn(t, 2 * HK * DK + HV * DV, device="cuda")
+    g = -torch.rand(t, HV, device="cuda") * 0.5
+    beta = torch.rand(t, HV, device="cuda")
+    state = torch.randn(HV, DK, DV, device="cuda") * 0.1
+
+    def ref() -> None:
+        q, k, v = torch.split(mixed, [HK * DK, HK * DK, HV * DV], dim=-1)
+        _, new = gated_delta_rule_chunked(
+            q.reshape(1, t, HK, DK), k.reshape(1, t, HK, DK), v.reshape(1, t, HV, DV),
+            g[None], beta[None], state[None],
+        )  # fmt: skip
+        state.copy_(new[0])
+
+    def ker() -> None:
+        gdn_prefill(mixed, g, beta, state, HK, DK, DV)
+
+    ref_ms, ker_ms = _time(ref), _time(ker)
+    flops = 2 * t * HV * DK * DV * 6
+    return {
+        "T": t,
+        "ref_ms": round(ref_ms, 3),
+        "kernel_ms": round(ker_ms, 3),
+        "speedup": round(ref_ms / ker_ms, 2),
+        "kernel_gflops": round(flops / ker_ms / 1e6, 1),
+        "x18_ref_ms": round(LAYERS * ref_ms, 1),
+        "x18_kernel_ms": round(LAYERS * ker_ms, 1),
+    }
+
+
 def main() -> None:
     results = []
     with ClockSampler() as clocks:
         for t in (16, 64, 128, 256, 520, 1000, 2000):
-            mixed = torch.randn(t, 2 * HK * DK + HV * DV, device="cuda")
-            g = -torch.rand(t, HV, device="cuda") * 0.5
-            beta = torch.rand(t, HV, device="cuda")
-            state = torch.randn(HV, DK, DV, device="cuda") * 0.1
-
-            def ref() -> None:
-                q, k, v = torch.split(mixed, [HK * DK, HK * DK, HV * DV], dim=-1)
-                out, new = gated_delta_rule_chunked(
-                    q.reshape(1, t, HK, DK), k.reshape(1, t, HK, DK), v.reshape(1, t, HV, DV),
-                    g[None], beta[None], state[None],
-                )  # fmt: skip
-                state.copy_(new[0])
-
-            def ker() -> None:
-                gdn_prefill(mixed, g, beta, state, HK, DK, DV)
-
-            ref_ms, ker_ms = _time(ref), _time(ker)
-            flops = 2 * t * HV * DK * DV * 6
-            row = {
-                "T": t,
-                "ref_ms": round(ref_ms, 3),
-                "kernel_ms": round(ker_ms, 3),
-                "speedup": round(ref_ms / ker_ms, 2),
-                "kernel_gflops": round(flops / ker_ms / 1e6, 1),
-                "x18_ref_ms": round(LAYERS * ref_ms, 1),
-                "x18_kernel_ms": round(LAYERS * ker_ms, 1),
-            }
+            row = _measure(t)
             results.append(row)
             print(row)
     path = write_result("deltanet_prefill", {"clocks": clocks.summary(), "results": results})

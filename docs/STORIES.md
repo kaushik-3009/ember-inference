@@ -433,4 +433,33 @@ interviewer is likely to ask, plus short answers.
   - *Why report the slower kernel?* A negative result with a cause (spills) saves the next
     person the same day, and sets the ceiling: even a 2× kernel saves only ~10%.
   - *How would you fix it?* Keep the state in shared memory and multiply smaller slices, so the
-    operands fit in registers; or wait for hardware with fp32-capable matrix units.
+    operands fit in registers; or wait for hardware with fp32-capable matrix units. (What
+    actually fixed it is S17.)
+
+## S17. Turning the 4×-slower kernel into a 2.6–6× faster one by reading the compiler's output
+
+- **Situation.** My fused DeltaNet prefill kernel (S16) was exact but 4× slower than PyTorch,
+  because fp32 matrix tiles didn't fit in registers on this GPU (400–1,730 spills).
+- **Task.** Make it faster than PyTorch without giving up exactness, or prove it can't be.
+- **Action.**
+  - Instead of redesigning blind, I swept the three knobs that set per-thread register load:
+    chunk size (16/32/64 tokens), value-slice width and warp count, 36 compiled kernels, and
+    recorded registers, spills and GPU time for each from the compiled kernel.
+  - The sweep found a configuration I wouldn't have guessed: 16-token chunks with 8 warps.
+    Prep went from 1,730 spills to 0, scan from 428 to 50. More sequential chunks, but each is
+    cheap.
+  - Wired it into the model behind the existing kernel switch, then ran every golden test.
+    The fp32 logits moved from exactly 0 to 1.4e-4 vs Hugging Face (different summation order).
+    I kept the old exact bound on the PyTorch path and gave the kernel path its own measured
+    bound, rather than loosening the old one.
+- **Result (E-21).** One layer: 2.6–6.3× faster than PyTorch (520 tokens: 17.2 ms first design,
+  4.9 ms PyTorch, 1.7 ms now). Whole prefill forward 1.12–1.69× faster. Serving A/B (3
+  interleaved repeats vs main): long-prompt TTFT −12%, throughput +10%, ranges not overlapping.
+  Greedy output still identical on all 50 golden prompts, including in the serving engine
+  under preemption.
+- **Follow-ups.**
+  - *Why did more warps help?* The same tile spread over 2× the threads halves what each
+    thread must hold; on this GPU that was the difference between spilling and not.
+  - *Isn't non-bit-exact a regression?* It's a trade I made visible: the reference path is
+    still tested bit-exact, the kernel path has a frozen, measured bound, and no greedy token
+    changed. Serving uses the kernel.

@@ -9,7 +9,7 @@ and 26 ms for 13 (EVIDENCE E-15).
 | **a** | A Triton kernel for decode attention that reads the paged KV cache directly | `fa835b4` |
 | **b** | CUDA graphs: record the whole decode step once, replay it with one launch | `a38e86b` |
 | **c** | A faster fp16-weight matmul (K-major weights), and a fused DeltaNet update | `d538812` |
-| later | Prefill kernels (flash-style attention prefill, chunked DeltaNet prefill) | planned |
+| prefill | Triton tiles for prefill matmuls (E-19); fused chunked DeltaNet prefill (E-21). Flash prefill attention dropped (3–6% of prefill) | `c1e7182`, E-21 |
 
 ---
 
@@ -244,10 +244,43 @@ would have saved almost nothing. The time was in:
 Two lessons: profile first (the obvious target was the wrong one), and when a kernel is slow,
 look at what the compiler produced (registers, spills, shared memory) before guessing.
 
+## The DeltaNet prefill kernel, second try (E-21)
+
+The first kernel was slow because its pieces didn't fit in registers. Three things can shrink
+a piece:
+
+- **Smaller chunks.** The kernel cuts the prompt into chunks of C tokens and does C×C and C×128
+  matrix work per chunk. Going from 64 to 16 tokens makes those tiles 4× (C×128) to 16× (C×C)
+  smaller.
+- **Narrower slices.** Each program only handles 32 of the 128 value columns, and walks the
+  key dimension in 32-wide steps.
+- **More warps.** A warp is 32 threads. With 8 warps instead of 4, the same tile is spread over
+  twice as many threads, so each thread holds half as many numbers.
+
+Instead of guessing, we tried every combination (chunk 16/32/64 × slice width × warps, 36
+compiled kernels) and read the compiler's register and spill counts for each. The answer was
+clear: **chunk 16 with 8 warps** had 0 spills in the prep kernel (was 1,730) and 50 in the scan
+kernel (was 428). One layer at 520 tokens went from 17.2 ms (first design) to 1.7 ms. Chunk 64 spilled 400–4,500
+registers in every setting.
+
+Smaller chunks mean more sequential steps (a 520-token prompt is 33 chunks instead of 9), but
+each step is now cheap, and the GPU is no longer waiting on slow memory.
+
+**Result:** one DeltaNet layer is now **2.6–6.3× faster** than the PyTorch version (520 tokens:
+4.9 → 1.7 ms), and the whole prefill forward pass **1.12–1.69× faster** (520 tokens: 366 → 320
+ms; very short prompts gain most, because PyTorch's ~133 small launches per layer cost the
+same whatever the length). In the server (3 interleaved runs against the previous version),
+long-prompt time-to-first-token dropped **~12%** and long-prompt throughput rose **~10%**.
+
+**Exactness, honestly stated.** The kernel adds numbers in a different order than the PyTorch
+version (16-token chunks, a different way to invert the triangular matrix). In fp32 the final
+logits now differ from Hugging Face by up to 0.00014 instead of exactly 0. No top-1 token
+changed, and all 50 golden prompts still produce identical greedy output, alone and in the
+serving engine (even with 23 preemptions). The golden test keeps checking the PyTorch path at
+the old exact bound, and the kernel path gets its own, measured bound. Loosening the old bound
+to make the test pass would have hidden the difference.
+
 ## What's left in M4
-- **Prefill**: a 520-token prompt now takes ~367 ms (forward pass). The DeltaNet prefill
-  kernel needs a redesign that avoids register spills; it's worth at most ~40 ms per such
-  prompt.
 - **KV capacity**: the graph pool's memory could be won back. For example, capture fewer
   buckets, or share more buffers between them.
 
@@ -274,6 +307,10 @@ look at what the compiler produced (registers, spills, shared memory) before gue
 14. Why did the before/after comparison need each server to start with an empty kernel cache?
 15. Attention is the famous prefill kernel. Why was it the wrong one to write first here?
 16. A kernel is correct but slower than PyTorch. What would you look at in the compiled kernel?
+17. Why can smaller chunks make the DeltaNet kernel faster, even though they add sequential
+    steps? Why did 8 warps help when 4 didn't?
+18. The kernel changed fp32 logits by 1.4e-4. Why add a new test bound instead of raising the
+    existing one?
 
 ## Where Ember stands after M4 (E-20)
 

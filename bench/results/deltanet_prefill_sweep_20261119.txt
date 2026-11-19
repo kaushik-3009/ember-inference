@@ -1,0 +1,37 @@
+# python -m bench.deltanet_prefill_sweep, 2026-11-19, at ce4f152 + CHUNK/warps edits (kernel code otherwise as committed in f8fb469), GTX 1650 Ti, idle
+PREP C=16 warps=2 regs=255 spills=    0   6.916 ms
+PREP C=16 warps=4 regs= 96 spills=    2   1.805 ms
+PREP C=16 warps=8 regs= 80 spills=    0   0.672 ms
+SCAN C=16 bv=16 warps=2 regs= 64 spills=  448  10.014 ms
+SCAN C=16 bv=16 warps=4 regs=255 spills=   60   1.270 ms
+SCAN C=16 bv=16 warps=8 regs=202 spills=    0   1.240 ms
+SCAN C=16 bv=32 warps=2 regs= 64 spills=  790  13.422 ms
+SCAN C=16 bv=32 warps=4 regs= 64 spills=  430   9.571 ms
+SCAN C=16 bv=32 warps=8 regs=255 spills=   50   0.956 ms
+SCAN C=16 bv=64 warps=2 regs= 64 spills= 1428  12.137 ms
+SCAN C=16 bv=64 warps=4 regs=255 spills=  496   6.980 ms
+SCAN C=16 bv=64 warps=8 regs= 64 spills=  420  11.862 ms
+PREP C=32 warps=2 regs=255 spills=  124   0.932 ms
+PREP C=32 warps=4 regs=255 spills=    0   6.492 ms
+PREP C=32 warps=8 regs=196 spills=    0   1.090 ms
+SCAN C=32 bv=16 warps=2 regs=255 spills=  522   4.900 ms
+SCAN C=32 bv=16 warps=4 regs=255 spills=  208   4.576 ms
+SCAN C=32 bv=16 warps=8 regs=255 spills=   50   1.583 ms
+SCAN C=32 bv=32 warps=2 regs= 64 spills= 1186   9.951 ms
+SCAN C=32 bv=32 warps=4 regs=255 spills=  464   6.674 ms
+SCAN C=32 bv=32 warps=8 regs= 64 spills=  388   9.897 ms
+SCAN C=32 bv=64 warps=2 regs= 64 spills= 2104  12.447 ms
+SCAN C=32 bv=64 warps=4 regs= 64 spills= 1184  10.312 ms
+SCAN C=32 bv=64 warps=8 regs=255 spills=  440   6.833 ms
+PREP C=64 warps=2 regs= 64 spills= 3612  18.418 ms
+PREP C=64 warps=4 regs= 64 spills= 1730  13.497 ms
+PREP C=64 warps=8 regs= 64 spills= 1154  13.285 ms
+SCAN C=64 bv=16 warps=2 regs= 64 spills= 1360  15.795 ms
+SCAN C=64 bv=16 warps=4 regs=255 spills=  492   5.334 ms
+SCAN C=64 bv=16 warps=8 regs=255 spills=  210   4.105 ms
+SCAN C=64 bv=32 warps=2 regs= 64 spills= 2140  17.394 ms
+SCAN C=64 bv=32 warps=4 regs= 64 spills= 1148  10.264 ms
+SCAN C=64 bv=32 warps=8 regs=255 spills=  428   3.949 ms
+SCAN C=64 bv=64 warps=2 regs= 64 spills= 4486  16.732 ms
+SCAN C=64 bv=64 warps=4 regs= 64 spills= 2010  13.318 ms
+SCAN C=64 bv=64 warps=8 regs= 64 spills= 1062   9.557 ms
