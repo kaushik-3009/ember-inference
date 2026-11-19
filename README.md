@@ -8,7 +8,8 @@ laptop GPU (GTX 1650 Ti, no tensor cores).
 On the same GPU, prompts and load generator, Ember now delivers **3.4× the throughput of
 llama.cpp** and meets a latency SLO at every load tested, while reproducing Hugging Face's
 greedy output token for token. Every number below links to its raw data, exact command and
-commit in [EVIDENCE.md](docs/EVIDENCE.md).
+commit in [EVIDENCE.md](docs/EVIDENCE.md). An animated version of these results is in
+[`site/index.html`](site/index.html) (a single self-contained page; open it in a browser).
 
 ## Results
 
