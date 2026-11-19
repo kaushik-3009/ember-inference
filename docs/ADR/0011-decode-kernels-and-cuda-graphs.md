@@ -74,7 +74,9 @@ CUDA graphs:
   taking its partition count as a `tl.constexpr`: eager steps JIT-compiled a new variant
   (~1 s) for each new count. The count is now a runtime value (`tl.num_programs(2)`). Rule
   from this: a constexpr must only take values from a small fixed set (head dim, tile size,
-  a bucket, a bool), never a value derived from per-step shapes.
+  a bucket, a bool), never a value derived from per-step shapes. Pointer dtypes count too:
+  E-17 found the eager path passing int32 tables where graphs passed int64, one more variant
+  that warmup missed. Both paths now use `DECODE_INDEX_DTYPE`.
 
 ## Alternatives considered
 - **`torch.compile` (mode="reduce-overhead").** It would capture graphs too, but it re-traces on

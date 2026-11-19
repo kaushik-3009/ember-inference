@@ -889,6 +889,43 @@ Common to E-1 through E-4:
   - Startup (graph capture) with an empty cache takes longer. Startup time was not measured.
 - Status: MEASURED; E-15 TTFT regression RESOLVED.
 
+### E-17: Audit of every Triton kernel for mid-serving compiles; one left (index dtype), fixed
+- Date: 2026-11-19. Model and hardware as E-16.
+- Method: start the server with an empty, kept `TRITON_CACHE_DIR`, record when `/health` first
+  succeeds, run chat and long at inf, 0.5 and 2 req/s (32 requests each, all succeeded), then
+  count compiled variants per kernel before and after ready (`bench/triton_variants.py`).
+  Raw: `bench/results/loadgen_jitaudit*`.
+- **Before (`1a374dc`):**
+
+  | Kernel | at startup | during serving |
+  |---|---|---|
+  | `_w16a32_kmajor_kernel` | 44 | 0 |
+  | `_paged_decode_kernel` | 3 | **1** (2.9 s after ready: the first offline chat batch) |
+  | `_merge_kernel` | 2 | 0 |
+  | `_gdn_decode_kernel` | 1 | 0 |
+
+- **Cause.** Comparing the variants' compiled signatures: the eager path built block tables
+  and context lengths as **int32**, the CUDA-graph buffer holds them as **int64**, and Triton
+  compiles one variant per pointer dtype. So paged attention had 2 dtypes × split on/off = 4
+  variants. Warmup compiled 3; the 4th (int32, split) waited for the first real eager step
+  with a long enough context.
+- **Fix.** One dtype on both paths (`ember.kv.paged.DECODE_INDEX_DTYPE = int64`).
+  Test: `test_eager_decode_indices_use_the_graph_dtype`.
+- **After (working tree with the fix, committed with this entry):** paged attention 2 variants,
+  all kernels **0 compiled during serving**. Serving numbers match the before run within
+  run-to-run noise (one run each, e.g. chat 0.5 req/s TTFT p99 688 vs 763 ms, long 1,345 vs
+  1,333 ms); this audit counts compiles, it is not a latency A/B.
+- **Other kernels are bounded.** W16A32 (44 variants) compiles in tile sizes, model dims, M
+  buckets and the split-K count, all fixed by the model; DeltaNet only in model dims. Triton
+  also specializes plain integer arguments (`== 1`, divisible by 16), which multiplies by at
+  most a small constant.
+- **Gate.** All checks pass except one golden test, `test_greedy_serving_config`, which fails
+  with a negative KV-block budget ("only -45 KV blocks fit") **identically on `1a374dc`
+  without this change**. It passes alone. Cause: the budget comes from free GPU memory, which
+  memory held by earlier golden tests in the same process and other Windows GPU apps reduce.
+  Not fixed here.
+- Status: MEASURED; no mid-serving compiles remain in the measured workloads.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |

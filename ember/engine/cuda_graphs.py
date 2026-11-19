@@ -32,7 +32,14 @@ import numpy as np
 import torch
 
 from ember.engine.base import log
-from ember.kv.paged import DecodeAttn, PagedKVCache, SeqChunk, StateInputs, StepInputs
+from ember.kv.paged import (
+    DECODE_INDEX_DTYPE,
+    DecodeAttn,
+    PagedKVCache,
+    SeqChunk,
+    StateInputs,
+    StepInputs,
+)
 from ember.kv.state import StateSlotPool
 from ember.model.protocols import PagedModel
 
@@ -60,7 +67,9 @@ class DecodeGraphs:
         self.scratch_block, self.scratch_slot = scratch_block, scratch_slot
         dev = model.device
         bm = max_rows
-        self._host = torch.empty(bm * (N_FIELDS + self.width), dtype=torch.long, pin_memory=True)
+        self._host = torch.empty(
+            bm * (N_FIELDS + self.width), dtype=DECODE_INDEX_DTYPE, pin_memory=True
+        )
         self._np = self._host.numpy()
         self._dev = torch.empty_like(self._host, device=dev)
         f = [self._dev[i * bm : (i + 1) * bm] for i in range(N_FIELDS)]

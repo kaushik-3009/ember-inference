@@ -151,9 +151,10 @@ def paged_decode_attention(
 ) -> torch.Tensor:
     """q: [B, H, D] fp32 (one new token per sequence, its K/V already written to the pool);
     k_cache, v_cache: one layer of the pool, [num_blocks * block_size, KV, D] (fp16 or fp32);
-    block_tables: [B, W] int32 (entries past a row's length are ignored);
-    context_lens: [B] int32 in [1, W * block_size] (tokens visible to each row, the new one
-    included). Returns [B, H, D] fp32. `parts` overrides the context split (tests)."""
+    block_tables: [B, W] int32 or int64 (entries past a row's length are ignored);
+    context_lens: [B] int32 or int64 in [1, W * block_size] (tokens visible to each row, the new one
+    included). Each index dtype compiles its own kernel variants; the engine always passes
+    `ember.kv.paged.DECODE_INDEX_DTYPE`. Returns [B, H, D] fp32. `parts` overrides the context split (tests)."""
     b, h, d = q.shape
     kvh = k_cache.shape[1]
     if h % kvh or d & (d - 1) or block_size & (block_size - 1) or block_size < 16:

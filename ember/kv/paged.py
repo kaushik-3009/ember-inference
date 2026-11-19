@@ -47,6 +47,11 @@ class PagedKVCache:
         return 2 * self.k.numel() * self.k.element_size()
 
 
+# Block tables and context lengths for the decode attention kernel on every path (eager and
+# CUDA graph): one dtype means one set of compiled kernel variants.
+DECODE_INDEX_DTYPE = torch.int64
+
+
 @dataclass(frozen=True)
 class SeqChunk:
     """One sequence's part of a step: `token_ids` are appended starting at position `start`."""
@@ -78,8 +83,11 @@ class DecodeAttn:
     kernel reads each row's K/V through its block table on the device."""
 
     token_index: torch.Tensor  # [D] flat token index of each decode row
-    block_tables: torch.Tensor  # [D, W] int32/int64 block ids (columns past a row's length unused)
-    context_lens: torch.Tensor  # [D] int32/int64 tokens visible to the row, new one included
+    block_tables: (
+        torch.Tensor
+    )  # [D, W] DECODE_INDEX_DTYPE block ids (columns past a row's length unused)
+    # [D] DECODE_INDEX_DTYPE tokens visible to the row, new one included
+    context_lens: torch.Tensor
 
 
 @dataclass
@@ -215,12 +223,16 @@ def build_step_inputs(
 def _decode_attn(
     decode: Sequence[tuple[int, SeqChunk]], offsets: list[int], device: torch.device | str
 ) -> DecodeAttn:
+    # Same dtype as the CUDA-graph input buffer: Triton compiles one kernel variant per pointer
+    # dtype, so int32 here meant an extra variant that warmup missed and the first real batch
+    # compiled (~1 s, EVIDENCE E-17).
+    dt = DECODE_INDEX_DTYPE
     width = max(len(c.block_table) for _, c in decode)
-    tables = torch.zeros(len(decode), width, dtype=torch.int32)
+    tables = torch.zeros(len(decode), width, dtype=dt)
     for r, (_, c) in enumerate(decode):
-        tables[r, : len(c.block_table)] = torch.tensor(list(c.block_table), dtype=torch.int32)
+        tables[r, : len(c.block_table)] = torch.tensor(list(c.block_table), dtype=dt)
     idx = torch.tensor([offsets[i] for i, _ in decode], dtype=torch.long)
-    lens = torch.tensor([c.start + 1 for _, c in decode], dtype=torch.int32)
+    lens = torch.tensor([c.start + 1 for _, c in decode], dtype=dt)
     return DecodeAttn(
         idx.to(device, non_blocking=True),
         tables.to(device, non_blocking=True),

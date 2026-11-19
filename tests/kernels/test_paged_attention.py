@@ -137,3 +137,16 @@ def test_compiled_variants_do_not_grow_with_context_or_rows() -> None:
 
     warm = sweep((1, 2, 3, 5), range(1, 65, 3))
     assert sweep((4, 6, 7, 9), range(2, 65, 3)) == warm
+
+
+def test_eager_decode_indices_use_the_graph_dtype() -> None:
+    """Triton compiles one variant per pointer dtype. Eager steps used int32 tables while CUDA
+    graphs used int64, so the first eager step with a split context compiled a kernel that
+    warmup had not (~1 s mid-serving, E-17). Both paths must pass DECODE_INDEX_DTYPE."""
+    from ember.kv.paged import DECODE_INDEX_DTYPE, SeqChunk, build_step_inputs
+
+    chunks = [SeqChunk([1], 300, list(range(20, 39))), SeqChunk([1], 5, [3])]
+    inp = build_step_inputs(chunks, BS, "cuda", decode_kernel=True)
+    assert inp.decode is not None
+    assert inp.decode.block_tables.dtype == DECODE_INDEX_DTYPE
+    assert inp.decode.context_lens.dtype == DECODE_INDEX_DTYPE

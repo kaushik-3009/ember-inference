@@ -208,6 +208,12 @@ cache, like a fresh deployment. Light-load chat, 3 runs each:
 | first-token wait, median | 568 ms | **159 ms** |
 | first-token wait, p99 | 1,435 ms | **775 ms** |
 
+**Checking every kernel (E-17).** We then started a server with an empty cache, ran every
+workload, and counted which kernels compiled *after* the server said it was ready. One still
+did: the eager path stored block tables as int32 while the graphed path used int64, and Triton
+compiles a separate copy for each pointer type. Using int64 everywhere left zero compiles
+during serving. Data types are part of a kernel's "shape" too.
+
 The lesson: a benchmark that only ever runs on a warm machine can hide a whole class of bugs
 that your first real users would hit.
 
