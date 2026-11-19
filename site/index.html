@@ -1,0 +1,515 @@
+<title>Ember Inference Engine</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column on graph paper; each section is a "plot" with a measured before/after. */
+:root {
+  --paper: #f3f5f6;
+  --grid: rgba(24, 40, 52, 0.06);
+  --card: #ffffff;
+  --ink: #16232d;
+  --muted: #5a6b77;
+  --line: rgba(22, 35, 45, 0.14);
+  --ember: #d4500f;
+  --ember-soft: #fde4d6;
+  --cool: #16808f;
+  --cool-soft: #d6eef1;
+  --old: #9aa7b0;
+  --good: #2f8a4c;
+  --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f161b; --grid: rgba(220, 232, 240, 0.045); --card: #151f26; --ink: #e5edf2;
+    --muted: #93a4b1; --line: rgba(229, 237, 242, 0.13); --ember: #ff7a3d; --ember-soft: rgba(255, 122, 61, 0.15);
+    --cool: #4fb6c4; --cool-soft: rgba(79, 182, 196, 0.15); --old: #5d6c77; --good: #5cc07a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f161b; --grid: rgba(220, 232, 240, 0.045); --card: #151f26; --ink: #e5edf2;
+  --muted: #93a4b1; --line: rgba(229, 237, 242, 0.13); --ember: #ff7a3d; --ember-soft: rgba(255, 122, 61, 0.15);
+  --cool: #4fb6c4; --cool-soft: rgba(79, 182, 196, 0.15); --old: #5d6c77; --good: #5cc07a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background-color: var(--paper);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 64px;
+}
+.wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 72px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h2 { font-size: clamp(28px, 4.2vw, 40px); font-weight: 800; font-stretch: 78%; letter-spacing: -0.01em; line-height: 1.05; }
+h3 { font-size: 19px; font-weight: 700; font-stretch: 90%; }
+p { margin: 0; max-width: 66ch; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.src { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+section { display: flex; flex-direction: column; gap: 20px; }
+.lede { color: var(--muted); font-size: 17px; }
+button { font: 500 14px var(--body); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+button:hover { border-color: var(--ember); }
+button:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--ember); border-color: var(--ember); color: #fff; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 22px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* Hero */
+header { padding-top: 56px; display: flex; flex-direction: column; gap: 22px; }
+.wordmark { font-size: clamp(76px, 15vw, 168px); font-weight: 900; font-stretch: 68%; line-height: 0.82; letter-spacing: -0.02em; }
+.wordmark span { color: var(--ember); }
+.tagline { font-size: clamp(18px, 2.2vw, 22px); max-width: 52ch; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stat { background: var(--card); padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+.stat b { font-family: var(--display); font-size: 38px; font-weight: 800; font-stretch: 75%; line-height: 1; color: var(--ember); }
+.stat span { font-size: 13px; color: var(--muted); }
+
+/* Token race */
+.lane { display: grid; grid-template-columns: 150px minmax(0, 1fr) 92px; gap: 14px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+.lane:first-of-type { border-top: 0; }
+.lane .who { display: flex; flex-direction: column; gap: 2px; }
+.lane .who b { font-size: 15px; }
+.lane .who span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.stream { font-family: var(--mono); font-size: 13.5px; line-height: 1.6; min-height: 4.8em; color: var(--ink); overflow-wrap: anywhere; }
+.stream .cursor { display: inline-block; width: 0.55em; height: 1.05em; vertical-align: -0.15em; background: currentColor; margin-left: 1px; }
+.lane.done .cursor { opacity: 0; }
+.lane .time { font-family: var(--mono); font-size: 13px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.lane.m4 .who b, .lane.m4 .time.final { color: var(--ember); }
+.lane.llama .who b { color: var(--cool); }
+.lane.m2 .who b { color: var(--old); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+/* Bars */
+.bars { display: flex; flex-direction: column; gap: 12px; }
+.bar-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; align-items: center; }
+.bar-row .lab { font-size: 13px; color: var(--muted); }
+.track { position: relative; height: 26px; }
+.fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; transition: width 900ms cubic-bezier(.2,.8,.2,1); display: flex; align-items: center; justify-content: flex-end; }
+.fill i { font-style: normal; font-family: var(--mono); font-size: 12px; padding: 0 8px; white-space: nowrap; color: var(--ink); transform: translateX(100%); }
+.fill.ember { background: var(--ember); }
+.fill.cool { background: var(--cool); }
+.fill.old { background: var(--old); }
+.ghost { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--muted); opacity: .55; transition: left 900ms cubic-bezier(.2,.8,.2,1); }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+/* Stepper */
+.steps { display: flex; gap: 6px; flex-wrap: wrap; }
+.steps button { font-size: 13px; padding: 6px 10px; }
+.stepnote { min-height: 3.2em; color: var(--muted); }
+.axis { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; }
+.ticks { position: relative; height: 18px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ticks span { position: absolute; transform: translateX(-50%); }
+
+/* Batching sim */
+canvas { width: 100%; height: auto; display: block; max-width: 100%; }
+.simcap { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.measured { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.big { font-family: var(--display); font-weight: 800; font-stretch: 75%; font-size: 34px; line-height: 1; }
+.big.old { color: var(--old); } .big.new { color: var(--ember); }
+.arrow { color: var(--muted); font-family: var(--mono); }
+
+/* Prefill stack */
+.stack { display: flex; height: 46px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
+.seg { display: flex; align-items: center; justify-content: center; font-size: 12px; font-family: var(--mono); color: #fff; min-width: 0; overflow: hidden; white-space: nowrap; transition: flex-grow 900ms ease; }
+.seg.attn { background: var(--ember); outline: 2px solid var(--ember); }
+.seg.lin { background: #3b5566; } .seg.mlp { background: #567689; } .seg.dn { background: var(--cool); } .seg.rest { background: var(--old); }
+.callout { border-left: 3px solid var(--ember); padding: 4px 0 4px 14px; }
+
+/* Bug cards */
+.bug { display: flex; flex-direction: column; gap: 10px; }
+.bug .tag { font-family: var(--mono); font-size: 11px; color: var(--ember); letter-spacing: .06em; text-transform: uppercase; }
+.bug p { font-size: 14.5px; color: var(--muted); }
+.mini { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
+.mini .track { height: 14px; }
+
+/* Exactness grid */
+.cells { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 4px; }
+.cell { aspect-ratio: 1; border-radius: 2px; background: var(--good); max-width: 100%; }
+.cells.play .cell { animation: pop 420ms both; animation-delay: calc(var(--i) * 28ms); }
+@keyframes pop { from { transform: scale(.3); opacity: .25; } to { transform: scale(1); opacity: 1; } }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: var(--muted); }
+footer a, p a { color: var(--ember); }
+
+@media (max-width: 720px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid2, .grid3, .facts, .measured { grid-template-columns: minmax(0, 1fr); }
+  .lane { grid-template-columns: minmax(0, 1fr) auto; }
+  .lane .stream { grid-column: 1 / -1; grid-row: 2; }
+  .bar-row, .axis { grid-template-columns: 84px minmax(0, 1fr); }
+  .cells { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">LLM inference engine · written from scratch · one 4 GB laptop GPU</div>
+    <h1 class="wordmark">Emb<span>e</span>r</h1>
+    <p class="tagline">A model forward pass, paged KV cache, continuous-batching scheduler, streaming server and custom Triton kernels, built and measured one milestone at a time on a GTX 1650 Ti with no tensor cores.</p>
+    <div class="stats">
+      <div class="stat"><b class="num">3.4×</b><span>llama.cpp's offline throughput, same GPU and prompts</span></div>
+      <div class="stat"><b class="num">5×</b><span>faster decode step: 69–96 ms → 14–26 ms</span></div>
+      <div class="stat"><b class="num">50/50</b><span>greedy outputs identical to Hugging Face</span></div>
+      <div class="stat"><b class="num">9.9×</b><span>chat throughput since the first served version</span></div>
+    </div>
+  </header>
+
+  <section aria-labelledby="race-h">
+    <div class="eyebrow">Decode speed, played back in real time</div>
+    <h2 id="race-h">The same answer, three engines</h2>
+    <p class="lede">Each lane prints tokens at that engine's measured median time per output token: Qwen3-0.6B, chat workload at 0.25 requests per second, on this GPU.</p>
+    <div class="panel" id="race">
+      <div class="lane m2"><div class="who"><b>Ember M2</b><span>50.7 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
+      <div class="lane llama"><div class="who"><b>llama.cpp</b><span>28.2 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
+      <div class="lane m4"><div class="who"><b>Ember now</b><span>14.7 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
+      <div class="row"><button type="button" id="race-replay">Replay</button><span class="src">TPOT p50 · EVIDENCE E-8 (M2) and E-20 (now)</span></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="vs-h">
+    <div class="eyebrow">Head to head</div>
+    <h2 id="vs-h">From 2.5× behind llama.cpp to 3.4× ahead</h2>
+    <p class="lede">Offline throughput: all 32 requests sent at once, output tokens per second over the run. llama.cpp with its best setting here (8 parallel slots; 16 was slower).</p>
+    <div class="grid2">
+      <div class="panel">
+        <h3>Chat <span class="src">prompt ~120 tokens</span></h3>
+        <div class="bars" data-bars data-max="500">
+          <div class="bar-row"><span class="lab">Ember M2</span><div class="track"><div class="fill old" data-v="47.0"><i>47 tok/s</i></div></div></div>
+          <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="135.4"><i>135</i></div></div></div>
+          <div class="bar-row"><span class="lab">Ember now</span><div class="track"><div class="fill ember" data-v="466.4"><i>466</i></div></div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Long prompts <span class="src">~520 tokens</span></h3>
+        <div class="bars" data-bars data-max="150">
+          <div class="bar-row"><span class="lab">Ember M2</span><div class="track"><div class="fill old" data-v="27.7"><i>28 tok/s</i></div></div></div>
+          <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="40.6"><i>41</i></div></div></div>
+          <div class="bar-row"><span class="lab">Ember now</span><div class="track"><div class="fill ember" data-v="139.1"><i>139</i></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Where llama.cpp still wins: the first token</h3>
+      <p class="lede" style="font-size:15px">Median time to first token, long prompts at 0.5 requests per second. llama.cpp's fp16 prefill is faster than Ember's fp32-compute design on a GPU without tensor cores.</p>
+      <div class="bars" data-bars data-max="400">
+        <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="134.6"><i>135 ms</i></div></div></div>
+        <div class="bar-row"><span class="lab">Ember now</span><div class="track"><div class="fill ember" data-v="337.2"><i>337 ms</i></div></div></div>
+      </div>
+      <span class="src">EVIDENCE E-8, E-20 · Qwen3-0.6B · one run per point</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="step-h">
+    <div class="eyebrow">Qwen3.5-0.8B · wall time of one decode step</div>
+    <h2 id="step-h">One change at a time</h2>
+    <p class="lede">Each M4 change was measured on its own. Pick a stage, or play them in order. The thin marker shows where each bar started.</p>
+    <div class="panel">
+      <div class="steps" role="group" aria-label="Optimization stage" id="steps"></div>
+      <p class="stepnote" id="stepnote"></p>
+      <div class="bars" id="stepbars"></div>
+      <div class="axis"><span></span><div class="ticks" id="stepticks"></div></div>
+      <div class="row"><button type="button" id="step-play">Play all stages</button><span class="src">ms per step · rows × context tokens · EVIDENCE E-15(b)</span></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="batch-h">
+    <div class="eyebrow">Milestone M3 · scheduling</div>
+    <h2 id="batch-h">Requests stop waiting for each other</h2>
+    <p class="lede">With static batching, a new request waits until the whole running batch finishes. With continuous batching, it takes the first slot that frees up. Same arrivals, same lengths, eight slots each.</p>
+    <div class="panel">
+      <canvas id="sim" width="920" height="300" role="img" aria-label="Animated simulation: static batching leaves slots idle and builds a queue; continuous batching keeps slots busy and the queue short."></canvas>
+      <div class="simcap"><span>Illustration with synthetic requests, not a measurement.</span><button type="button" id="sim-toggle" aria-pressed="false">Pause</button></div>
+      <div class="measured">
+        <div><div class="src">Measured: chat p99 time to first token at 0.25 req/s</div><div class="row"><span class="big old num">25.1 s</span><span class="arrow">→</span><span class="big new num">0.52 s</span></div></div>
+        <div><div class="src">Measured: chat offline throughput</div><div class="row"><span class="big old num">47</span><span class="arrow">→</span><span class="big new num">90 tok/s</span></div></div>
+      </div>
+      <span class="src">EVIDENCE E-10 · Qwen3-0.6B · M2 → M3</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="pf-h">
+    <div class="eyebrow">Milestone M4 · prefill</div>
+    <h2 id="pf-h">Measure first: the planned kernel targeted 3%</h2>
+    <p class="lede">The plan said a flash-attention prefill kernel came next. Timing each part of a 520-token prefill first showed where the time really went.</p>
+    <div class="panel">
+      <div class="stack" id="stack" aria-label="Prefill time by component">
+        <div class="seg lin" style="flex-grow:28">projections 28%</div>
+        <div class="seg mlp" style="flex-grow:28">MLP 28%</div>
+        <div class="seg dn" style="flex-grow:23">DeltaNet 23%</div>
+        <div class="seg attn" style="flex-grow:3" title="attention 3%">3%</div>
+        <div class="seg rest" style="flex-grow:18">other 18%</div>
+      </div>
+      <div class="callout"><p><b>Attention was 3% of the time.</b> Instead, the matmuls (56%) moved to re-tiled Triton kernels: 1.22–1.64× faster per prefill step. A fused DeltaNet kernel came out exact but 4× slower because of register spills, and was not shipped.</p></div>
+      <div class="grid2">
+        <div class="bars" data-bars data-max="500">
+          <div class="src">Long prompts, TTFT p50 at 0.5 req/s (ms)</div>
+          <div class="bar-row"><span class="lab">before</span><div class="track"><div class="fill old" data-v="448.2"><i>448</i></div></div></div>
+          <div class="bar-row"><span class="lab">after</span><div class="track"><div class="fill ember" data-v="397.4"><i>397</i></div></div></div>
+        </div>
+        <div class="bars" data-bars data-max="150">
+          <div class="src">Long prompts, offline throughput (tok/s)</div>
+          <div class="bar-row"><span class="lab">before</span><div class="track"><div class="fill old" data-v="126.7"><i>127</i></div></div></div>
+          <div class="bar-row"><span class="lab">after</span><div class="track"><div class="fill ember" data-v="137.3"><i>137</i></div></div></div>
+        </div>
+      </div>
+      <span class="src">EVIDENCE E-19 · Qwen3.5-0.8B · median of 3 interleaved runs, ranges not overlapping</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="bugs-h">
+    <div class="eyebrow">Found by benchmarks, not by tests</div>
+    <h2 id="bugs-h">Three bugs that only showed up under load</h2>
+    <div class="grid3">
+      <div class="panel bug">
+        <span class="tag">E-16 · JIT compile tail</span>
+        <h3>The kernel recompiled itself mid-serving</h3>
+        <p>A per-step value was a compile-time constant, so new context lengths triggered ~1 s Triton compiles while users waited. A warm kernel cache hid it; a cold-start benchmark mode exposed it.</p>
+        <div class="mini bars" data-bars data-max="1500">
+          <div class="src">chat p99 TTFT, fresh deployment (ms)</div>
+          <div class="track"><div class="fill old" data-v="1435"><i>1,435</i></div></div>
+          <div class="track"><div class="fill ember" data-v="775"><i>775</i></div></div>
+        </div>
+      </div>
+      <div class="panel bug">
+        <span class="tag">E-17 · index dtype</span>
+        <h3>int32 here, int64 there</h3>
+        <p>An audit counted which kernels compiled after the server was ready. One did: two code paths passed different integer types, and Triton compiles once per type.</p>
+        <div class="mini bars" data-bars data-max="4">
+          <div class="src">compiles during serving</div>
+          <div class="track"><div class="fill old" data-v="1"><i>1</i></div></div>
+          <div class="track"><div class="fill ember" data-v="0"><i>0</i></div></div>
+        </div>
+      </div>
+      <div class="panel bug">
+        <span class="tag">E-18 · memory budget</span>
+        <h3>"Only −45 KV blocks fit"</h3>
+        <p>Free-memory checks counted PyTorch's own cached memory as used, so a later engine sized its cache to less than nothing. Fixed in the engine, with a test that fails on the old code.</p>
+        <div class="mini bars" data-bars data-max="2600">
+          <div class="src">PyTorch's GPU memory when the test started (MiB)</div>
+          <div class="track"><div class="fill old" data-v="2432"><i>2,432 reserved</i></div></div>
+          <div class="track"><div class="fill ember" data-v="1145"><i>1,145 in use</i></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="ok-h">
+    <div class="eyebrow">Correct before fast</div>
+    <h2 id="ok-h">50 of 50 answers, token for token</h2>
+    <p class="lede">Each square is one golden prompt. Ember's greedy output matches Hugging Face's reference exactly, through the full serving engine, including when requests are preempted and recomputed.</p>
+    <div class="panel">
+      <div class="cells" id="cells"></div>
+      <div class="facts">
+        <div><div class="big new num">373</div><div class="src">tests in four tiers: CPU, integration, GPU kernels, real-weight golden</div></div>
+        <div><div class="big new num">bit-exact</div><div class="src">fp32 forward pass vs transformers, Qwen3 and Qwen3.5</div></div>
+        <div><div class="big new num">20</div><div class="src">evidence entries, each with command, commit and raw data</div></div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span class="eyebrow">Ember</span>
+    <span>Python, PyTorch and Triton. Models: Qwen3-0.6B and Qwen3.5-0.8B (Gated DeltaNet hybrid). GPU: GTX 1650 Ti, 4 GB.</span>
+    <span>Every number on this page comes from the project's evidence log (entries E-8 to E-20), where each one has its command, commit and raw results. Source: <a href="https://github.com/kaushik-3009/ember" target="_blank" rel="noopener">github.com/kaushik-3009/ember</a> (private).</span>
+  </footer>
+</div>
+
+<script>
+(() => {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- bars: grow when scrolled into view (resting state is the final value) ---------- */
+  function setBars(group, frac) {
+    const max = parseFloat(group.dataset.max);
+    group.querySelectorAll(".fill").forEach(f => {
+      f.style.width = (Math.max(0.6, parseFloat(f.dataset.v) / max * 100) * frac).toFixed(2) + "%";
+    });
+  }
+  const groups = [...document.querySelectorAll("[data-bars]")];
+  groups.forEach(g => setBars(g, 1));
+  if (!reduce && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (!e.isIntersecting) return;
+        io.unobserve(e.target);
+        const g = e.target;
+        g.querySelectorAll(".fill").forEach(f => { f.style.transition = "none"; });
+        setBars(g, 0.08);
+        g.offsetWidth;
+        g.querySelectorAll(".fill").forEach((f, i) => { f.style.transition = ""; f.style.transitionDelay = (i * 120) + "ms"; });
+        requestAnimationFrame(() => setBars(g, 1));
+      });
+    }, { threshold: 0.35 });
+    groups.forEach(g => io.observe(g));
+  }
+
+  /* ---------- token race ---------- */
+  const text = "Continuous batching lets a new request join the running batch at the next step, instead of waiting for every sequence in the batch to finish. The KV cache is split into fixed-size blocks, so memory is only reserved for tokens that exist.";
+  const tokens = text.match(/\S+\s*/g);
+  const lanes = [...document.querySelectorAll("#race .lane")];
+  const rates = [50.7, 28.2, 14.7];
+  let raceStart = 0, raceRaf = 0;
+  function renderLane(lane, n, ms, done) {
+    const s = lane.querySelector(".stream");
+    s.textContent = tokens.slice(0, n).join("");
+    const c = document.createElement("span"); c.className = "cursor"; s.appendChild(c);
+    lane.classList.toggle("done", done);
+    const t = lane.querySelector(".time");
+    t.textContent = (ms / 1000).toFixed(2) + " s";
+    t.classList.toggle("final", done);
+  }
+  function raceFrame(now) {
+    const el = now - raceStart;
+    let all = true;
+    lanes.forEach((lane, i) => {
+      const total = tokens.length * rates[i];
+      const n = Math.min(tokens.length, Math.floor(el / rates[i]));
+      const done = n >= tokens.length;
+      if (!done) all = false;
+      renderLane(lane, n, Math.min(el, total), done);
+    });
+    if (!all) raceRaf = requestAnimationFrame(raceFrame);
+  }
+  function startRace() {
+    cancelAnimationFrame(raceRaf);
+    if (reduce) { lanes.forEach((l, i) => renderLane(l, tokens.length, tokens.length * rates[i], true)); return; }
+    raceStart = performance.now();
+    raceRaf = requestAnimationFrame(raceFrame);
+  }
+  lanes.forEach((l, i) => renderLane(l, tokens.length, tokens.length * rates[i], true));
+  document.getElementById("race-replay").addEventListener("click", startRace);
+  if (!reduce && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); startRace(); } }, { threshold: 0.5 });
+    io.observe(document.getElementById("race"));
+  }
+
+  /* ---------- decode-step stepper (E-15b) ---------- */
+  const shapes = ["1 × 128", "8 × 400", "13 × 400"];
+  const stages = [
+    { name: "Before M4", v: [69.1, 88.6, 87.7], note: "The GPU sat idle 13–68% of each step, waiting for Python to launch hundreds of small kernels." },
+    { name: "+ attention kernel", v: [74.3, 79.3, 84.0], note: "A paged-attention Triton kernel: 2.4–7.9× less GPU time for attention, but the step was still bound by launch overhead." },
+    { name: "+ CUDA graphs", v: [15.7, 56.1, 75.9], note: "The whole decode step recorded once and replayed: launch overhead gone. Small batches got 4–5× faster; larger ones now hit real GPU limits." },
+    { name: "+ K-major matmuls", v: [16.2, 35.8, 47.7], note: "Weights stored transposed so each row of the matrix is one contiguous load, with tiles tuned per batch size." },
+    { name: "+ fused DeltaNet", v: [14.0, 21.9, 26.0], note: "One kernel reads and writes each DeltaNet state once, in place, instead of ~10 passes through memory." },
+  ];
+  const STEP_MAX = 100;
+  const stepsEl = document.getElementById("steps"), barsEl = document.getElementById("stepbars"), noteEl = document.getElementById("stepnote");
+  const ticksEl = document.getElementById("stepticks");
+  [0, 25, 50, 75, 100].forEach(t => { const s = document.createElement("span"); s.style.left = t + "%"; s.textContent = t + (t === 100 ? " ms" : ""); ticksEl.appendChild(s); });
+  const fills = shapes.map((shape, i) => {
+    const row = document.createElement("div"); row.className = "bar-row";
+    row.innerHTML = `<span class="lab">${shape} <span class="src">rows × ctx</span></span><div class="track"><div class="ghost" style="left:${stages[0].v[i] / STEP_MAX * 100}%"></div><div class="fill ember"><i></i></div></div>`;
+    barsEl.appendChild(row);
+    return row.querySelector(".fill");
+  });
+  const btns = stages.map((st, k) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = st.name;
+    b.addEventListener("click", () => { stopPlay(); showStage(k); });
+    stepsEl.appendChild(b); return b;
+  });
+  function showStage(k) {
+    btns.forEach((b, j) => b.setAttribute("aria-pressed", j === k ? "true" : "false"));
+    noteEl.textContent = stages[k].note;
+    fills.forEach((f, i) => {
+      const v = stages[k].v[i];
+      f.style.width = (v / STEP_MAX * 100) + "%";
+      f.querySelector("i").textContent = v.toFixed(1) + " ms";
+      f.classList.toggle("old", k === 0); f.classList.toggle("ember", k !== 0);
+    });
+  }
+  let playTimer = 0;
+  function stopPlay() { clearInterval(playTimer); playTimer = 0; }
+  document.getElementById("step-play").addEventListener("click", () => {
+    stopPlay(); let k = 0; showStage(0);
+    playTimer = setInterval(() => { k++; if (k >= stages.length) { stopPlay(); return; } showStage(k); }, 1500);
+  });
+  showStage(stages.length - 1);
+
+  /* ---------- static vs continuous batching simulation (illustrative) ---------- */
+  const cv = document.getElementById("sim"), ctx = cv.getContext("2d");
+  const SLOTS = 8;
+  let rng = 7;
+  const rand = () => { rng = (rng * 1103515245 + 12345) % 2147483648; return rng / 2147483648; };
+  function makeArrivals() {
+    rng = 7; const out = []; let t = 2;
+    for (let id = 0; id < 400; id++) { t += 1 + Math.floor(rand() * 5); out.push({ id, at: t, len: 6 + Math.floor(Math.pow(rand(), 2) * 46) }); }
+    return out;
+  }
+  function makeSim(mode) { return { mode, slots: Array(SLOTS).fill(null), queue: [], done: 0, waitSum: 0, waitN: 0, next: 0, arrivals: makeArrivals(), tick: 0 }; }
+  let sims = [makeSim("static"), makeSim("continuous")];
+  function stepSim(s) {
+    s.tick++;
+    while (s.next < s.arrivals.length && s.arrivals[s.next].at <= s.tick) { s.queue.push({ ...s.arrivals[s.next], left: 0 }); s.next++; }
+    s.slots.forEach((r, i) => { if (r) { r.left--; if (r.left <= 0) { s.slots[i] = null; s.done++; } } });
+    const admit = (i) => { const r = s.queue.shift(); r.left = r.len; s.waitSum += s.tick - r.at; s.waitN++; s.slots[i] = r; };
+    if (s.mode === "continuous") { s.slots.forEach((r, i) => { if (!r && s.queue.length) admit(i); }); }
+    else if (s.slots.every(r => !r)) { for (let i = 0; i < SLOTS && s.queue.length; i++) admit(i); }
+  }
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function drawSim() {
+    const W = cv.width, H = cv.height, half = W / 2, pad = 18;
+    ctx.clearRect(0, 0, W, H);
+    const ink = css("--ink"), muted = css("--muted"), line = css("--line"), ember = css("--ember"), old = css("--old");
+    sims.forEach((s, k) => {
+      const x0 = k * half + pad, w = half - pad * 2;
+      ctx.fillStyle = ink; ctx.font = "600 15px " + css("--body");
+      ctx.fillText(s.mode === "static" ? "Static batching (M2)" : "Continuous batching (M3)", x0, 24);
+      const rowH = 20, top = 40;
+      for (let i = 0; i < SLOTS; i++) {
+        const y = top + i * (rowH + 6);
+        ctx.fillStyle = line; ctx.fillRect(x0, y, w, rowH);
+        const r = s.slots[i];
+        if (r) {
+          ctx.fillStyle = s.mode === "static" ? old : ember;
+          ctx.globalAlpha = 0.35; ctx.fillRect(x0, y, w * Math.min(1, r.len / 52), rowH);
+          ctx.globalAlpha = 1; ctx.fillRect(x0, y, w * Math.min(1, (r.len - r.left) / 52), rowH);
+        } else {
+          ctx.fillStyle = muted; ctx.font = "11px " + css("--mono"); ctx.fillText("idle", x0 + 6, y + 14);
+        }
+      }
+      const qy = top + SLOTS * (rowH + 6) + 14;
+      ctx.fillStyle = muted; ctx.font = "12px " + css("--mono");
+      ctx.fillText("waiting " + s.queue.length, x0, qy + 10);
+      const shown = Math.min(s.queue.length, 30);
+      for (let j = 0; j < shown; j++) { ctx.fillStyle = s.mode === "static" ? old : ember; ctx.beginPath(); ctx.arc(x0 + 92 + j * 11, qy + 6, 4, 0, Math.PI * 2); ctx.fill(); }
+      const avgWait = s.waitN ? (s.waitSum / s.waitN).toFixed(1) : "0.0";
+      ctx.fillStyle = ink; ctx.fillText("finished " + s.done + " · mean wait " + avgWait + " steps", x0, qy + 32);
+    });
+  }
+  for (let i = 0; i < 120; i++) sims.forEach(stepSim);
+  drawSim();
+  let simRunning = !reduce, last = 0;
+  function simLoop(now) {
+    if (!simRunning) return;
+    if (now - last > 90) { last = now; sims.forEach(stepSim); if (sims[0].tick > 900) { sims = [makeSim("static"), makeSim("continuous")]; } drawSim(); }
+    requestAnimationFrame(simLoop);
+  }
+  const tg = document.getElementById("sim-toggle");
+  tg.textContent = simRunning ? "Pause" : "Play";
+  tg.addEventListener("click", () => { simRunning = !simRunning; tg.textContent = simRunning ? "Pause" : "Play"; tg.setAttribute("aria-pressed", simRunning ? "false" : "true"); if (simRunning) requestAnimationFrame(simLoop); });
+  if (simRunning) requestAnimationFrame(simLoop);
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", drawSim);
+  new MutationObserver(drawSim).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+  /* ---------- exactness grid ---------- */
+  const cells = document.getElementById("cells");
+  for (let i = 0; i < 50; i++) { const c = document.createElement("div"); c.className = "cell"; c.style.setProperty("--i", i); c.title = "prompt " + (i + 1) + ": identical"; cells.appendChild(c); }
+  if (!reduce && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); cells.classList.add("play"); } }, { threshold: 0.4 });
+    io.observe(cells);
+  }
+})();
+</script>
