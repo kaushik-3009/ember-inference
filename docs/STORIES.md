@@ -529,3 +529,8 @@ interviewer is likely to ask, plus short answers.
   - *Why not a radix tree like SGLang?* It gives the same longest-prefix match; block hashing
     was less code for block-granular reuse. A tree makes branch points explicit, which is the
     reason to revisit it.
+  - *Does it help multi-turn chat?* (E-24) At light load, follow-up first tokens got 63%
+    faster. With 8 conversations live it barely hit: each needs its own 19 MB snapshot kept
+    between turns, and 8 slots cost so much KV that the histories got evicted instead. Also,
+    the chat template drops the empty think block from past replies, so a reply is never
+    reused. The next step is a host-memory tier for snapshots.

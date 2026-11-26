@@ -72,6 +72,10 @@ block and the scheduler is exactly the M5a one.
 - The fused DeltaNet prefill kernel now also runs on segments that start at a snapshot point.
   That changes the floating-point grouping slightly (like chunked prefill); greedy tokens are
   unchanged on the golden set.
+- Multi-turn (E-24): at light load follow-up TTFT p50 −63%; with 8 live conversations little
+  reuse (each needs its own snapshot between turns; 8 slots shrink the KV pool so histories are
+  evicted). Qwen3.5's template drops the empty think block from past replies, so replies are
+  never reused. A host-memory snapshot tier is the next step.
 - KV usage metrics now count only referenced blocks; cached blocks are reported separately
   (`ember_prefix_cache_blocks`, `_snapshots`, `_hit_tokens_total`, `_hit_rate`).
 

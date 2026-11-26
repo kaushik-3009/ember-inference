@@ -158,6 +158,25 @@ step can be evicted. After that, 1, 2 and 8 slots hit equally often, and 2 is th
 
 The chat workload (nothing shared) is unchanged, so prefix caching is now **on by default**.
 
+## Multi-turn chat (E-24): where it helps and where it can't yet
+
+Each turn of a conversation resends the whole history, so it should mostly hit the cache.
+
+- **At light load it does:** the follow-up turns' median first token went 254 → 95 ms.
+- **The model's replies are never reused.** The chat template writes an empty
+  `<think></think>` block before the model generates its reply, but drops it when that reply
+  shows up in the history. So the next turn's tokens differ from the cached ones right
+  where the reply begins. Only the history *before* the latest reply is reused (~50% here).
+- **With 8 conversations at once there was almost no reuse.** Each live conversation needs its
+  own 19 MB snapshot kept between turns. 2 slots can't hold 8. 8 slots can, but they shrink
+  the KV pool so much that the cached histories get evicted instead. Either way the memory
+  runs out somewhere. The fix is cheaper snapshots, e.g. kept in CPU memory and copied back
+  on a hit.
+
+8. Why can't a follow-up turn reuse the KV of the model's previous reply, even though those
+   are exactly the same words?
+9. With 8 live conversations, why didn't 8 snapshot slots fix the hit rate?
+
 ## Check yourself (part b)
 1. Why does the block's name include the previous block's name? What would go wrong if it
    were only a hash of its own 16 tokens?

@@ -1350,6 +1350,54 @@ Common to E-1 through E-4:
   `/metrics` sampler records running/waiting/KV/preemptions only).
 - Status: MEASURED.
 
+### E-24: Prefix caching on multi-turn chat: follow-up TTFT p50 −63% at light load (254 → 95 ms); little reuse with 8 conversations at once, for two different memory reasons; replies are never reused (chat template)
+- Date: 2026-11-26. Qwen3.5-0.8B, serving defaults, code at `cf60c03` (prefix caching as in
+  E-23 run 3). New workload `multiturn` (`bench/loadgen.py`): 8 conversations × 4 turns
+  (120–180-word opener, 10–40-word follow-ups, 64-token replies); each turn resends the whole
+  history with the server's actual replies, right after the previous reply ends; conversations
+  start at rate/4 (offline: all 8 at once). Follow-up prompts average 369 tokens.
+  `bench_serving.sh` now samples the prefix-cache counters, so each run reports its hit rate.
+- Command: `WORKLOADS=multiturn EMBER_MODEL=qwen3.5-0.8b scripts/bench_repeat.sh mt 3 inf 0.5 --
+  "--no-prefix-caching" -- "" -- "--num-prefix-snapshots 8"`. Raw: `bench/results/*_mt-*`.
+  Median [min..max] of 3; 384/384 requests OK, no preemptions.
+
+  | | off | on, 2 snapshots (default) | on, 8 snapshots |
+  |---|---|---|---|
+  | KV pool | 1,157 blocks | 951 | 335 |
+  | **0.5 req/s** (1–2 conversations live) | | | |
+  | prompt tokens from cache | — | 51% | 44–45% |
+  | TTFT p50, follow-up turns | 254.5 [253.7..255.0] | **94.7** [90.3..97.1] | 146.9 [125.1..147.1] |
+  | TTFT p99, follow-up turns | 514.7 [507.6..514.8] | 316.5 [315.6..320.4] | 221.5 [164.4..262.9] |
+  | TTFT p50, first turns | 179.5 [173.0..184.1] | 148.6 [148.2..152.1] | 138.5 [134.9..147.9] |
+  | **offline** (8 conversations live) | | | |
+  | prompt tokens from cache | — | 6% | 10–12% |
+  | TTFT p50, follow-up turns | 1,096 [1,081..1,134] | 1,093 [1,085..1,152] | 1,118 [970..1,127] |
+  | output tok/s | 176.2 [176.1..177.8] | 176.4 [169.5..177.1] | 179.2 [176.5..180.6] |
+
+- **Reading.**
+  - **Replies are never reused.** Qwen3.5's chat template renders the generation prompt with an
+    empty `<think>\n\n</think>\n\n`, but drops it when the same reply appears in history (checked
+    by tokenizing both). Turn k+1 therefore matches turn k only up to `<|im_start|>assistant\n`,
+    4 tokens before turn k's prompt ended; the reply's 64 tokens are always recomputed. The
+    reusable part is everything before the latest reply, hence ~50% at best here. (vLLM has the
+    same limit with this template; fixing it means rendering history the way it was generated.)
+  - **Light load: the default works.** One snapshot per live conversation is enough (the
+    end-of-prompt one, at the last block boundary before that 4-token divergence), and 2 slots
+    hold it for 1–2 live conversations: follow-up TTFT p50 −63%.
+  - **8 live conversations: two different memory limits.** With 2 snapshot slots, 8 conversations
+    each need their own snapshot alive between turns, so they evict each other (6% reuse). With
+    8 slots the snapshots fit, but they take the KV pool down to 335 blocks; the in-use blocks
+    peak at 80% of that, leaving ~1,000 tokens of room for cached histories that total ~3,000,
+    so histories are evicted between turns (10–12%). No configuration got a real win, and none
+    was slower.
+  - 8 snapshots at 0.5 req/s: lower p99 but higher p50 than 2; ranges are wide; not analysed.
+  - **What would fix the loaded case:** cheaper snapshots. A snapshot is 19.3 MiB of fp32 GPU
+    memory; keeping them in pinned host RAM (a ~3 ms copy over PCIe on a hit) would give dozens
+    of slots without touching the KV pool. Logged under Pending runs.
+- Limitations: synthetic conversations (random words); 4 turns; one model; the 0.5 req/s case
+  has 1–2 live conversations, the offline case 8; nothing in between.
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -1367,4 +1415,5 @@ Common to E-1 through E-4:
 | M4 prefill kernels (flash-style prefill attention, chunked DeltaNet prefill) | implementation | M4 | DONE → E-19 (attention dropped: 3–6% of prefill), E-21 (DeltaNet prefill kernel) |
 | Explain the client `ReadError('')` (3 of ~2,500 requests: E-19c baseline, E-22 budget 256, E-23 run 1; status 0, nothing in the server log, later requests fine) | an occurrence with client + server timestamps | rerun `scripts/bench_repeat.sh`; correlate with uvicorn access log | OPEN |
 | Explain E-22's chat anomalies (budget 512 offline throughput/TTFT spread; budget 256 chat @0.5 ITL p99 75 vs 34 ms) | per-step trace | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` with `--max-num-batched-tokens 512/256` | PENDING |
-| Multi-turn chat workload for prefix caching (next turn = history + new message) | loadgen workload | add `multiturn` to `bench/loadgen.py`; `scripts/bench_repeat.sh` on/off | PENDING |
+| Multi-turn chat workload for prefix caching (next turn = history + new message) | loadgen workload | `WORKLOADS=multiturn scripts/bench_repeat.sh` on/off | DONE → E-24 |
+| Host-memory tier for DeltaNet state snapshots (many conversations live; E-24 offline got 6–12% reuse) | implementation | M5/M6 | PENDING |
