@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Literal
 
 import torch
-import torch.nn.functional as F
 
 from ember.config import ModelConfig
 from ember.kv.batched import BatchedKVCache
@@ -18,6 +17,7 @@ from ember.model.layers import (
     apply_rope,
     batched_causal_attention,
     causal_attention,
+    embedding,
     linear,
     rms_norm,
     swiglu_mlp,
@@ -109,7 +109,7 @@ class Qwen3Model:
         positions = torch.arange(start, start + t, device=self.device)
         cos, sin = self.rope.cos_sin(positions, self.dtype)
 
-        h = F.embedding(input_ids, self.w.embed).to(self.dtype)
+        h = embedding(input_ids, self.w.embed).to(self.dtype)
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
@@ -160,7 +160,7 @@ class Qwen3Model:
         )
         cos, sin = self.rope.cos_sin(positions.reshape(-1), self.dtype)
 
-        h = F.embedding(input_ids.reshape(-1), self.w.embed).to(self.dtype)  # [B*T, hidden]
+        h = embedding(input_ids.reshape(-1), self.w.embed).to(self.dtype)  # [B*T, hidden]
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
@@ -226,7 +226,7 @@ class Qwen3Model:
         n = inp.num_tokens
         cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
 
-        h = F.embedding(inp.input_ids, self.w.embed).to(self.dtype)
+        h = embedding(inp.input_ids, self.w.embed).to(self.dtype)
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)

@@ -78,6 +78,40 @@ def apply_repetition_penalty(
     return torch.where(mask, penalized, logits)
 
 
+def _filter_sorted(
+    logits: torch.Tensor, params: Sequence[SamplingParams]
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Temperature, then top-k and top-p as -inf, on descending-sorted logits (one sort serves
+    both). Returns (sorted filtered logits, the vocab index of each sorted column)."""
+    v = logits.shape[1]
+    dev = logits.device
+    temps = torch.tensor([p.temperature if not p.greedy else 1.0 for p in params], device=dev)
+    scaled = logits / temps[:, None]
+    sorted_logits, sorted_idx = torch.sort(scaled, dim=-1, descending=True)
+    ranks = torch.arange(v, device=dev)[None, :]
+    ks = torch.tensor([p.top_k if p.top_k > 0 else v for p in params], device=dev)
+    sorted_logits = sorted_logits.masked_fill(ranks >= ks[:, None], float("-inf"))
+    top_ps = torch.tensor([p.top_p for p in params], device=dev)
+    probs_sorted = torch.softmax(sorted_logits, dim=-1)
+    # Drop a token if the mass strictly before it already reaches top_p (always keeps rank 0).
+    mass_before = torch.cumsum(probs_sorted, dim=-1) - probs_sorted
+    sorted_logits = sorted_logits.masked_fill(mass_before >= top_ps[:, None], float("-inf"))
+    return sorted_logits, sorted_idx
+
+
+def target_probs(logits: torch.Tensor, params: Sequence[SamplingParams]) -> torch.Tensor:
+    """[B, V] logits -> [B, V] the distribution `sample` draws each row from (vocab order).
+    Speculative rejection sampling (M6) accepts and resamples against exactly this. Greedy rows
+    are one-hot at the argmax. Repetition penalty is not applied (callers exclude it)."""
+    sorted_logits, sorted_idx = _filter_sorted(logits, params)
+    probs = torch.zeros_like(logits).scatter_(1, sorted_idx, torch.softmax(sorted_logits, -1))
+    greedy = torch.tensor([p.greedy for p in params], device=logits.device)
+    if bool(greedy.any()):
+        hot = torch.zeros_like(logits).scatter_(1, logits.argmax(-1, keepdim=True), 1.0)
+        probs = torch.where(greedy[:, None], hot, probs)
+    return probs
+
+
 def sample(
     logits: torch.Tensor,
     states: Sequence[SamplerState],
@@ -96,22 +130,7 @@ def sample(
     if bool(greedy_rows.all()):
         return out
 
-    temps = torch.tensor([p.temperature if not p.greedy else 1.0 for p in params], device=dev)
-    scaled = logits / temps[:, None]
-
-    # One descending sort serves both top-k and top-p.
-    sorted_logits, sorted_idx = torch.sort(scaled, dim=-1, descending=True)
-    ranks = torch.arange(v, device=dev)[None, :]
-    ks = torch.tensor([p.top_k if p.top_k > 0 else v for p in params], device=dev)
-    remove = ranks >= ks[:, None]
-    sorted_logits = sorted_logits.masked_fill(remove, float("-inf"))
-
-    top_ps = torch.tensor([p.top_p for p in params], device=dev)
-    probs_sorted = torch.softmax(sorted_logits, dim=-1)
-    # Drop a token if the mass strictly before it already reaches top_p (always keeps rank 0).
-    mass_before = torch.cumsum(probs_sorted, dim=-1) - probs_sorted
-    sorted_logits = sorted_logits.masked_fill(mass_before >= top_ps[:, None], float("-inf"))
-
+    sorted_logits, sorted_idx = _filter_sorted(logits, params)
     probs = torch.softmax(sorted_logits, dim=-1)
     noise = torch.empty_like(probs).exponential_()
     for i, s in enumerate(states):

@@ -74,7 +74,7 @@ curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "server not health
 [[ "$engine" == ember ]] && grep -E "paged KV|state slots|profiled" "$log" | tee "bench/results/server_${label}.log"
 
 sample_metrics() {  # Ember only: running / waiting / kv usage / preemptions every 0.5 s
-  printf 't\trunning\twaiting\tkv_usage\tpreemptions\tslot_usage\tprefix_hit_tokens\tprefix_query_tokens\tswap_outs\n'
+  printf 't\trunning\twaiting\tkv_usage\tpreemptions\tslot_usage\tprefix_hit_tokens\tprefix_query_tokens\tswap_outs\tspec_draft\tspec_accepted\n'
   while true; do
     curl -sf "http://127.0.0.1:$PORT/metrics" | awk -v t="$(date +%s.%N)" '
       /^ember_num_requests_running /{r=$2} /^ember_num_requests_waiting /{w=$2}
@@ -82,7 +82,8 @@ sample_metrics() {  # Ember only: running / waiting / kv usage / preemptions eve
       /^ember_state_slot_usage_ratio /{s=$2}
       /^ember_prefix_cache_hit_tokens_total /{h=$2} /^ember_prefix_cache_query_tokens_total /{q=$2}
       /^ember_swap_outs_total /{x=$2}
-      END{printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p, s, h, q, x+0}'
+      /^ember_spec_draft_tokens_total /{d=$2} /^ember_spec_accepted_tokens_total /{a=$2}
+      END{printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p, s, h, q, x+0, d+0, a+0}'
     sleep 0.5
   done
 }
@@ -97,10 +98,12 @@ for wl in ${WORKLOADS:-chat long}; do
     if [[ -n "$sampler" ]]; then
       kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
       awk -F'\t' 'NR>1 && $2!=""{if($2>mr)mr=$2; if($4>mk)mk=$4; if(p0=="")p0=$5; p=$5
-          if(h0=="")h0=$7; h=$7; if(q0=="")q0=$8; q=$8; if(x0=="")x0=$9; x=$9}
+          if(h0=="")h0=$7; h=$7; if(q0=="")q0=$8; q=$8; if(x0=="")x0=$9; x=$9; if(d0=="")d0=$10; d=$10; if(a0=="")a0=$11; a=$11}
         END{hr = 0; if (q - q0 > 0) hr = 100 * (h - h0) / (q - q0)
             printf "server: peak running %d, peak kv usage %.2f, preemptions in this run %d,", mr, mk, p-p0
-            printf " prefix cache hit %.0f%% of %d tokens, swap-outs %d\n", hr, q-q0, x-x0}' "$tsv"
+            printf " prefix cache hit %.0f%% of %d tokens, swap-outs %d", hr, q-q0, x-x0
+            if (d - d0 > 0) printf ", spec accepted %d of %d drafts (%.0f%%)", a-a0, d-d0, 100*(a-a0)/(d-d0)
+            printf "\n"}' "$tsv"
     fi
   done
 done

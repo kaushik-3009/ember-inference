@@ -13,6 +13,8 @@ from __future__ import annotations
 import torch
 import torch.nn.functional as F
 
+from ember.quant import QWeight, qembedding, qlinear
+
 
 def rms_norm(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
     """RMSNorm over the last dim. Statistics in fp32, then scale in the input dtype (as HF)."""
@@ -100,9 +102,14 @@ def batched_causal_attention(
     return torch.matmul(probs, vh).transpose(1, 2)  # [B, T, H, D]
 
 
-def linear(x: torch.Tensor, w: torch.Tensor, bias: torch.Tensor | None = None) -> torch.Tensor:
+def linear(
+    x: torch.Tensor, w: torch.Tensor | QWeight, bias: torch.Tensor | None = None
+) -> torch.Tensor:
     """y = x @ w.T (+ bias) in x's dtype. fp16-stored weights with fp32 activations use the
-    W16A32 Triton kernel on CUDA (ADR-0007); on CPU the weight is upcast (tests)."""
+    W16A32 Triton kernel on CUDA (ADR-0007); INT8/INT4 weights (M6, ADR-0015) their own
+    kernels; on CPU the weight is upcast (tests)."""
+    if isinstance(w, QWeight):
+        return qlinear(x, w, bias)
     if w.dtype == x.dtype:
         return F.linear(x, w, bias)
     if x.is_cuda and w.dtype == torch.float16 and x.dtype == torch.float32:
@@ -110,6 +117,13 @@ def linear(x: torch.Tensor, w: torch.Tensor, bias: torch.Tensor | None = None) -
 
         return w16a32_linear(x, w, bias)
     return F.linear(x, w.to(x.dtype), bias)
+
+
+def embedding(ids: torch.Tensor, w: torch.Tensor | QWeight) -> torch.Tensor:
+    """Rows of the embedding table (dequantized when it is INT8)."""
+    if isinstance(w, QWeight):
+        return qembedding(ids, w)
+    return F.embedding(ids, w)
 
 
 def swiglu_mlp(

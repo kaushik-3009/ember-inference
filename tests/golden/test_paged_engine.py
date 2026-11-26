@@ -40,11 +40,11 @@ class _Tok:
 
 
 def _run_all(
-    model: Any, kv_dtype: torch.dtype, num_blocks: int | None = None
+    model: Any, kv_dtype: torch.dtype, num_blocks: int | None = None, **engine_kw: Any
 ) -> tuple[dict[int, list[int]], int]:
     engine = ContinuousBatchEngine(
         model, _Tok(), max_model_len=512, max_num_seqs=16, max_num_batched_tokens=1024,  # type: ignore[arg-type]
-        kv_dtype=kv_dtype, num_blocks=num_blocks,
+        kv_dtype=kv_dtype, num_blocks=num_blocks, **engine_kw,
     )  # fmt: skip
     engine.debug_checks = True
     outs: dict[int, list[RequestOutput]] = {}
@@ -72,14 +72,16 @@ def _first_diff(a: list[int], b: list[int]) -> int | None:
     return None if len(a) == len(b) else min(len(a), len(b))
 
 
+@pytest.mark.parametrize("spec", [None, "ngram"], ids=["plain", "speculative"])
 @pytest.mark.parametrize("num_blocks", [None, 40], ids=["pool-from-vram", "tight-pool"])
 def test_paged_engine_fp32_kv_reproduces_golden_exactly(
-    model: object, num_blocks: int | None
+    model: object, num_blocks: int | None, spec: str | None
 ) -> None:
     """The tight pool (40 blocks = 640 tokens for 16 running sequences) forces preemption, so
-    some sequences are recomputed from scratch mid-generation."""
+    some sequences are recomputed from scratch mid-generation. "speculative": prompt-lookup
+    drafts verified as decode-kernel rows (M6, ADR-0014)."""
     assert MODEL_DIR.exists()
-    got, preemptions = _run_all(model, torch.float32, num_blocks)
+    got, preemptions = _run_all(model, torch.float32, num_blocks, speculative=spec)
     if num_blocks is not None:
         assert preemptions > 0, "tight pool did not preempt"
     failures = []

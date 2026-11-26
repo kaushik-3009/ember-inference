@@ -12,7 +12,7 @@ context back out of the paged pool.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import torch
 
@@ -65,6 +65,11 @@ class SeqChunk:
     # before the step, and copy it into these snapshot slots after these positions.
     restore_from: int = -1
     snapshots: tuple[tuple[int, int], ...] = ()  # (position, snapshot slot), start < pos <= end
+    # speculative decoding (M6, ADR-0014): logits for the last `num_logits` tokens (the last
+    # real token + the drafts); a verify chunk leaves the DeltaNet state where it was and the
+    # model caches what it needs to commit the accepted tokens afterwards.
+    num_logits: int = 1
+    verify: bool = False
 
 
 @dataclass
@@ -127,6 +132,18 @@ class StateInputs:
     reset_slots: torch.Tensor  # [R] slots of sequences starting this step (zeroed before use)
     restore_src: torch.Tensor | None = None  # [P] snapshot slots to load ...
     restore_dst: torch.Tensor | None = None  # [P] ... into these sequence slots
+    # speculative verify chunks (M6): (flat offset, num tokens, slot); the state is not updated
+    # here (ADR-0014 section 3). Batched form for the fused verify kernel: per verify token its
+    # flat index, chunk number and position in the chunk; per chunk its slot, first verify-token
+    # number and token count.
+    verifies: list[tuple[int, int, int]] = field(default_factory=list)
+    verify_index: torch.Tensor | None = None  # [Nv]
+    verify_chunk: torch.Tensor | None = None  # [Nv]
+    verify_pos: torch.Tensor | None = None  # [Nv]
+    verify_slots: torch.Tensor | None = None  # [V]
+    verify_start: torch.Tensor | None = None  # [V]
+    verify_len: torch.Tensor | None = None  # [V]
+    verify_max_len: int = 0
 
 
 def _group(
@@ -190,14 +207,22 @@ def build_step_inputs(
         pos.append(p)
         slots.append(table[p // block_size] * block_size + p % block_size)
         if c.need_logits:
-            logits_index.append(len(ids) - 1)
+            logits_index.extend(range(len(ids) - c.num_logits, len(ids)))
 
     decode = sorted(
         ((i, c) for i, c in enumerate(chunks) if len(c.token_ids) == 1), key=lambda x: x[1].start
     )
     groups: list[AttnGroup] = []
     cur: list[tuple[int, SeqChunk]] = []
-    decode_attn = _decode_attn(decode, offsets, device) if decode_kernel and decode else None
+    # With the decode kernel, every token of a speculative verify chunk (M6) is a decode row
+    # too: its K/V is in the pool before attention runs, so a row whose context ends at its
+    # own position is exactly causal attention within the chunk. No per-chunk gather group.
+    verify = [(i, c) for i, c in enumerate(chunks) if c.verify and len(c.token_ids) > 1]
+    rows = [(offsets[i], c.block_table, c.start + 1) for i, c in decode]
+    if decode_kernel:
+        rows += [(offsets[i] + j, c.block_table, c.start + j + 1)
+                 for i, c in verify for j in range(len(c.token_ids))]  # fmt: skip
+    decode_attn = _decode_attn(rows, device) if decode_kernel and rows else None
     for item in (
         [] if decode_attn is not None else decode
     ):  # ascending context length: the last row of a group is its longest
@@ -208,7 +233,9 @@ def build_step_inputs(
     if cur:
         groups.append(_group(cur, offsets, block_size))
     groups += [
-        _group([(i, c)], offsets, block_size) for i, c in enumerate(chunks) if len(c.token_ids) > 1
+        _group([(i, c)], offsets, block_size)
+        for i, c in enumerate(chunks)
+        if len(c.token_ids) > 1 and not (decode_kernel and c.verify)
     ]
 
     def dev(x: torch.Tensor) -> torch.Tensor:
@@ -232,18 +259,19 @@ def build_step_inputs(
 
 
 def _decode_attn(
-    decode: Sequence[tuple[int, SeqChunk]], offsets: list[int], device: torch.device | str
+    rows: Sequence[tuple[int, Sequence[int], int]], device: torch.device | str
 ) -> DecodeAttn:
+    """rows: (flat token index, block table, context length including the token itself)."""
     # Same dtype as the CUDA-graph input buffer: Triton compiles one kernel variant per pointer
     # dtype, so int32 here meant an extra variant that warmup missed and the first real batch
     # compiled (~1 s, EVIDENCE E-17).
     dt = DECODE_INDEX_DTYPE
-    width = max(len(c.block_table) for _, c in decode)
-    tables = torch.zeros(len(decode), width, dtype=dt)
-    for r, (_, c) in enumerate(decode):
-        tables[r, : len(c.block_table)] = torch.tensor(list(c.block_table), dtype=dt)
-    idx = torch.tensor([offsets[i] for i, _ in decode], dtype=torch.long)
-    lens = torch.tensor([c.start + 1 for _, c in decode], dtype=dt)
+    width = max(len(t) for _, t, _ in rows)
+    tables = torch.zeros(len(rows), width, dtype=dt)
+    for r, (_, t, _) in enumerate(rows):
+        tables[r, : len(t)] = torch.tensor(list(t), dtype=dt)
+    idx = torch.tensor([i for i, _, _ in rows], dtype=torch.long)
+    lens = torch.tensor([n for _, _, n in rows], dtype=dt)
     return DecodeAttn(
         idx.to(device, non_blocking=True),
         tables.to(device, non_blocking=True),
@@ -259,9 +287,13 @@ def _state_inputs(
     slots = [c.state_slot for c in chunks]
     if len(set(slots)) != len(slots):
         raise ValueError("two chunks in one step share a state slot")
-    dec_idx, dec_slots, prefills = [], [], []
+    dec_idx, dec_slots, prefills, verifies = [], [], [], []
     for off, c in zip(offsets, chunks, strict=True):
-        if len(c.token_ids) == 1 and c.start > 0 and not c.snapshots:
+        if c.verify:
+            if c.start == 0 or c.restore_from >= 0 or c.snapshots:
+                raise ValueError("a verify chunk continues a sequence and touches no snapshot")
+            verifies.append((off, len(c.token_ids), c.state_slot))
+        elif len(c.token_ids) == 1 and c.start > 0 and not c.snapshots:
             dec_idx.append(off)
             dec_slots.append(c.state_slot)
         else:
@@ -272,7 +304,21 @@ def _state_inputs(
     def t(x: list[int]) -> torch.Tensor:
         return torch.tensor(x, dtype=torch.long).to(device, non_blocking=True)
 
-    si = StateInputs(t(dec_idx), t(dec_slots), prefills, t(reset))
+    si = StateInputs(t(dec_idx), t(dec_slots), prefills, t(reset), verifies=verifies)
+    if verifies:
+        vi: list[int] = []
+        vc: list[int] = []
+        vp: list[int] = []
+        vstart: list[int] = []
+        for n, (off, k, _) in enumerate(verifies):
+            vstart.append(len(vi))
+            vi += range(off, off + k)
+            vc += [n] * k
+            vp += range(k)
+        si.verify_index, si.verify_chunk, si.verify_pos = t(vi), t(vc), t(vp)
+        si.verify_slots = t([s for _, _, s in verifies])
+        si.verify_start, si.verify_len = t(vstart), t([k for _, k, _ in verifies])
+        si.verify_max_len = max(k for _, k, _ in verifies)
     if restores:
         si.restore_src, si.restore_dst = t([s for s, _ in restores]), t([d for _, d in restores])
     return si

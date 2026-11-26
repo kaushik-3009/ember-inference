@@ -29,6 +29,8 @@ from ember.kv.state import SlotAllocator
 from ember.kv.swap import HostSwapPool
 from ember.model.protocols import PagedModel
 from ember.sampling import SamplerState, SamplingParams, sample
+from ember.spec.ngram import propose
+from ember.spec.verify import greedy_accept, leading_accepts, sample_verify
 from ember.tokenizer import Tokenizer
 
 TRACE_COLUMNS = (
@@ -61,6 +63,8 @@ class ContinuousBatchEngine(EngineBase):
         policy: str = "fcfs",
         preemption_mode: str = "recompute",
         swap_space_bytes: int = 1 << 30,
+        speculative: str | None = None,
+        num_speculative_tokens: int = 4,
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
         self.model: PagedModel = model
@@ -85,6 +89,14 @@ class ContinuousBatchEngine(EngineBase):
         self.block_bytes = model.paged_kv_block_bytes(block_size, self.kv_dtype)
         self.slot_bytes = model.state_slot_bytes  # 0 for dense models
         self.activation_reserved = 0
+        # Speculative decoding (M6, ADR-0014): prompt-lookup drafts, verified in one step. Set
+        # before memory sizing: verify steps have more logits rows than plain decode.
+        if speculative not in (None, "ngram"):
+            raise ValueError(f"speculative must be None or 'ngram', not {speculative!r}")
+        self.speculative = speculative
+        self.num_speculative_tokens = num_speculative_tokens
+        self._graph_ms: dict[int, float] = {}  # batch-size bucket -> running step time (ms)
+        self._verify_ms: dict[int, float] = {}
         # Prefix caching on a hybrid model needs DeltaNet state snapshot slots (ADR-0012).
         n_snap = 0
         if prefix_caching and self.slot_bytes:
@@ -159,6 +171,8 @@ class ContinuousBatchEngine(EngineBase):
             self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len,
             slots=self.slots, prefix_caching=prefix_caching, snapshots=snapshots, policy=policy,
             host_blocks=host_blocks, host_slots=host_slots,
+            drafter=self._draft if speculative else None,
+            spec_gate=self._spec_gate if speculative else None,
         )  # fmt: skip
         self.prefix_caching = self.scheduler.prefix_caching
         self.graphs: DecodeGraphs | None = None
@@ -205,6 +219,67 @@ class ContinuousBatchEngine(EngineBase):
         else:
             log.info("preemption: recompute")
 
+    def _draft(self, ss: SchedSeq) -> list[int]:
+        """Draft tokens for a decoding sequence, none past max_tokens (the step also emits one
+        token of its own). Greedy requests keep the drafts matching the target's argmax; sampled
+        ones go through rejection sampling (ADR-0014 section 4). Not for repetition penalty (the
+        target distribution would depend on the drafts themselves) or a seed (whether drafts
+        are proposed depends on the batch, so the random stream would too)."""
+        s: Seq = ss.payload
+        p = s.req.params
+        if p.repetition_penalty != 1.0 or (p.seed is not None and not p.greedy):
+            return []
+        left = p.max_tokens - s.n_generated - 1
+        if left <= 0:
+            return []
+        if s.spec_skip > 0:  # backing off after drafts that were all rejected
+            s.spec_skip -= 1
+            return []
+        return propose(s.tokens, min(self.num_speculative_tokens, left))
+
+    def _observe_step_cost(self, rows: int, replayed: bool, verified: bool, ms: float) -> None:
+        """Running step times of pure-decode steps by batch-size bucket: replayed from a CUDA
+        graph, or verifying drafts (eager). The gate compares them."""
+        if replayed == verified:  # neither kind (an eager plain step), or impossible
+            return
+        table = self._verify_ms if verified else self._graph_ms
+        b = rows.bit_length()
+        table[b] = ms if b not in table else 0.8 * table[b] + 0.2 * ms
+
+    def _spec_gate(self, seqs: list[SchedSeq], drafts: list[list[int]]) -> bool:
+        """Verify this step's drafts only if the expected tokens per millisecond beat a plain
+        graph-replayed decode step: (B + expected accepted) / verify_ms > B / graph_ms, where a
+        sequence with acceptance estimate alpha and k drafts is expected to add
+        alpha + alpha^2 + ... + alpha^k tokens. A verify step runs eagerly (no CUDA graph), which
+        on this GPU costs several plain steps (E-27). Without graphs, or before both step kinds
+        have been timed at this batch size, it always verifies."""
+        if self.graphs is None:
+            return True
+        b = len(seqs)
+        g, v = self._graph_ms.get(b.bit_length()), self._verify_ms.get(b.bit_length())
+        if v is None:  # explore: time one verify step at this batch size
+            return True
+        if g is None:  # then time a plain (graph) step before deciding
+            return False
+        gain = sum(
+            sum(ss.payload.spec_alpha**j for j in range(1, len(d) + 1))
+            for ss, d in zip(seqs, drafts, strict=True)
+        )
+        return (b + gain) / v > b / g
+
+    @staticmethod
+    def _spec_feedback(s: Seq, accepted: int, drafted: int) -> None:
+        """Back off drafting for a sequence whose drafts keep being rejected: after m verify
+        steps in a row with nothing accepted, skip the next min(2^m, 32) - 1 chances. A verify
+        step costs more than a decode step (no CUDA graph, logits per draft), and text that does
+        not repeat makes prompt lookup guess wrong almost every time (E-27)."""
+        s.spec_alpha = 0.7 * s.spec_alpha + 0.3 * accepted / max(drafted, 1)
+        if accepted:
+            s.spec_misses = 0
+        else:
+            s.spec_misses += 1
+            s.spec_skip = min(1 << s.spec_misses, 32) - 1
+
     # ---- memory -------------------------------------------------------------------------------
 
     def _default_budget(self) -> int:
@@ -247,6 +322,21 @@ class ContinuousBatchEngine(EngineBase):
                 for r in range(self.max_num_seqs)
             ],
         ]
+        n_draft = 0
+        if self.speculative:
+            # A full batch of verify chunks sharing max_num_seqs drafts (the scheduler's cap),
+            # verified by rejection sampling: logits and probabilities for 2 x max_num_seqs rows.
+            per = max(1, min(self.num_speculative_tokens, self.max_model_len - 2))
+            n_draft = self.max_num_seqs
+            rows = []
+            left = n_draft
+            for r in range(self.max_num_seqs):
+                d = min(per, left)
+                left -= d
+                start = self.max_model_len - 1 - d
+                rows.append(SeqChunk([0] * (1 + d), start, table, need_logits=True,
+                                     state_slot=slot(r), num_logits=1 + d, verify=True))  # fmt: skip
+            steps.append(rows)
         torch.cuda.synchronize(dev)
         base = torch.cuda.memory_allocated(dev)
         torch.cuda.reset_peak_memory_stats(dev)
@@ -254,8 +344,17 @@ class ContinuousBatchEngine(EngineBase):
             inp = build_step_inputs(chunks, bs, dev, self.max_group_row_tokens, self.decode_kernel)
             logits = self.model.forward_paged(inp, scratch, scratch_states)
             sp = SamplingParams(temperature=1.0, top_p=0.9, top_k=50)
-            states = [SamplerState.create(sp, dev) for _ in range(logits.shape[0])]
-            sample(logits, states, [[0]] * logits.shape[0])
+            # as a real step: sample() on one row per sequence (the last), rejection sampling
+            # on every row of the verify chunks (chunked, like `step`)
+            n = len(chunks)
+            last = logits[-n:] if logits.shape[0] > n else logits
+            states = [SamplerState.create(sp, dev) for _ in range(n)]
+            sample(last, states, [[0]] * n)
+            if logits.shape[0] > n:
+                r = logits.shape[0]
+                sample_verify(logits, list(range(r)), [sp] * r, [0] * r)
+            if hybrid:
+                self.model._verify_cache = []  # type: ignore[attr-defined]
             del inp, logits
         torch.cuda.synchronize(dev)
         peak = torch.cuda.max_memory_allocated(dev) - base
@@ -387,30 +486,106 @@ class ContinuousBatchEngine(EngineBase):
             self.swap.swap_in(plan.swap_in)
         if not plan.chunks:  # every running sequence was preempted
             return
+        replayed = False
         if self.graphs is not None and self.graphs.eligible(plan.chunks):
             logits = self.graphs.run(plan.chunks)
             self.metrics.graph_steps_total += 1
+            replayed = True
         else:
             inp = build_step_inputs(
                 plan.chunks, self.block_size, self.model.device, self.max_group_row_tokens,
                 self.decode_kernel,
             )  # fmt: skip
             logits = self.model.forward_paged(inp, self.kv, self.states)
-        self.scheduler.on_step_done(plan)
         if not all(ch.need_logits for ch in plan.chunks):
             self.metrics.chunked_prefill_steps_total += 1
-        sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]
-        seqs: list[Seq] = [ss.payload for ss in sampled]
-        next_tensor = sample(logits, [s.sampler for s in seqs], [s.tokens for s in seqs])
+        # Logit rows: one per sampled chunk, or one per position of a verify chunk (M6).
+        first_row: list[int] = []
+        r = 0
+        for ch in plan.chunks:
+            first_row.append(r)
+            r += ch.num_logits if ch.need_logits else 0
+        picked = [i for i, ch in enumerate(plan.chunks) if ch.need_logits]
+        seqs: list[Seq] = [plan.seqs[i].payload for i in picked]
+        spec = any(ch.verify for ch in plan.chunks)
+        last = logits
+        if spec:
+            idx = [first_row[i] + plan.chunks[i].num_logits - 1 for i in picked]
+            last = logits[torch.tensor(idx, device=logits.device)]
+        next_tensor = sample(last, [s.sampler for s in seqs], [s.tokens for s in seqs])
+        # Verify chunks (M6, ADR-0014): greedy ones compare drafts with the target's argmax at
+        # every position; sampled ones run rejection sampling on their rows. Both results ride
+        # along in the step's one sync.
+        greedy_v: list[int] = []
+        sampled_v: list[int] = []
+        for i in picked:
+            if plan.chunks[i].verify:
+                p = plan.seqs[i].payload.req.params
+                (greedy_v if p.greedy else sampled_v).append(i)
+        parts = [next_tensor]
+        if greedy_v:
+            parts.append(logits.argmax(dim=-1))
+        s_row: dict[int, int] = {}  # sampled verify chunk -> its first row in the rejection block
+        if sampled_v:
+            rows: list[int] = []
+            drafts_t: list[int] = []
+            params = []
+            for i in sampled_v:
+                ch = plan.chunks[i]
+                s_row[i] = len(rows)
+                rows.extend(range(first_row[i], first_row[i] + ch.num_logits))
+                drafts_t.extend([*ch.token_ids[1:], -1])
+                params += [plan.seqs[i].payload.req.params] * ch.num_logits
+            parts.append(sample_verify(logits, rows, params, drafts_t))
+        if len(parts) > 1:
+            next_tensor = torch.cat(parts)
         t1 = time.monotonic()  # every kernel of the step is launched (none waited for yet)
-        next_ids = next_tensor.tolist()  # the step's only host<->device sync
+        out = next_tensor.tolist()  # the step's only host<->device sync
         t2 = time.monotonic()
-        for ss, s, tok in zip(sampled, seqs, next_ids, strict=True):
-            self._accept(s, tok)
-            if s.done:
-                self.scheduler.finish(ss)
+        next_ids = out[: len(picked)]
+        off = len(picked)
+        target = out[off : off + (logits.shape[0] if greedy_v else 0)]
+        off += len(target)
+        n_rej = (len(out) - off) // 2
+        flags, toks = out[off : off + n_rej], out[off + n_rej :]
+        emitted: dict[int, list[int]] = {}
+        accepted = [0] * len(plan.chunks)
+        commits: dict[int, int] = {}
+        for j, i in enumerate(picked):
+            ch = plan.chunks[i]
+            if not ch.verify:
+                emitted[i] = [next_ids[j]]
+                continue
+            drafts = list(ch.token_ids[1:])
+            if i in s_row:
+                o = s_row[i]
+                a = leading_accepts(flags[o : o + len(drafts)])
+                emitted[i] = [*drafts[:a], toks[o + a]]
+            else:
+                want = target[first_row[i] : first_row[i] + ch.num_logits]
+                a = greedy_accept(drafts, want)
+                emitted[i] = [*drafts[:a], want[a]]
+            accepted[i] = a
+            self._spec_feedback(plan.seqs[i].payload, a, len(drafts))
+            commits[ch.state_slot] = 1 + a
+            self.metrics.spec_draft_tokens_total += len(drafts)
+            self.metrics.spec_accepted_tokens_total += a
+            self.metrics.spec_verify_chunks_total += 1
+        if commits and self.states is not None:
+            self.model.commit_verified(self.states, commits)  # type: ignore[attr-defined]
+        self.scheduler.on_step_done(plan, accepted)
+        for i in picked:
+            ss = plan.seqs[i]
+            s = ss.payload
+            for tok in emitted[i]:
+                self._accept(s, tok)
+                if s.done:
+                    self.scheduler.finish(ss)
+                    break
         t3 = time.monotonic()
         self.metrics.step_time.observe(t3 - t0)
+        if self.speculative and plan.num_prefill_tokens == 0:
+            self._observe_step_cost(len(plan.chunks), replayed, spec, (t3 - t0) * 1e3)
         if self._trace is not None:
             gap = (t0 - self._last_step_end) * 1e3 if self._last_step_end is not None else 0.0
             self._trace.write(

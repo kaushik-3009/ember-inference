@@ -10,6 +10,8 @@ Workloads are synthetic and seeded so every engine sees the same requests:
   chat:    prompt ~ lognormal (median 128, clipped 16..512 words), output ~ lognormal
            (median 128, clipped 16..256 tokens). A stand-in for ShareGPT-style chat until M7
            replays the real dataset.
+  copy:    "repeat the following text exactly" over 80..160 words, output 128 tokens: the output
+           quotes the prompt, as in editing or RAG (prompt-lookup speculative decoding, M6).
   long:    long-prompt summarization: prompt 450..550 words (~600-750 tokens; sized so fp32 KV fits
            max_model_len 1024 on a 4 GB GPU), output 64 tokens.
   shared:  one fixed 400-word context + an 8..40-word question, output 64 tokens (prefix caching).
@@ -249,6 +251,11 @@ def make_workload(name: str, n: int, seed: int) -> list[Spec]:
             p = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 512))
             o = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 256))
             specs.append(Spec(f"Continue this text: {text(p)}", o))
+        elif name == "copy":
+            # Output that quotes the prompt (editing, RAG answers, code changes): the regime
+            # prompt-lookup speculative decoding (M6) is built for.
+            doc = text(rng.randint(80, 160))
+            specs.append(Spec(f"Repeat the following text exactly.\n\n{doc}", 128))
         elif name == "long":
             specs.append(
                 Spec(f"Summarize the following document.\n\n{text(rng.randint(450, 550))}", 64)
@@ -433,7 +440,9 @@ def main() -> None:
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="qwen3-0.6b")
     ap.add_argument(
-        "--workload", default="chat", choices=["chat", "long", "shared", "multiturn", "mixed"]
+        "--workload",
+        default="chat",
+        choices=["chat", "long", "shared", "multiturn", "mixed", "copy"],
     )
     ap.add_argument("--num-requests", type=int, default=64)
     ap.add_argument(

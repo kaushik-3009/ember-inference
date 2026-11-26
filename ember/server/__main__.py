@@ -19,6 +19,7 @@ from ember.engine.static import StaticBatchEngine
 from ember.model.qwen3 import Qwen3Model
 from ember.model.qwen3_5 import Qwen35Model
 from ember.model.registry import load_model
+from ember.quant import quantize_model
 from ember.server.app import create_app
 from ember.tokenizer import Tokenizer
 
@@ -41,8 +42,9 @@ def main() -> None:
     ap.add_argument("--block-size", type=int, default=16)
     ap.add_argument("--kv-dtype", choices=sorted(KV_DTYPES), default="float16")
     ap.add_argument(
-        "--weight-dtype", choices=sorted(KV_DTYPES), default="float16",
-        help="storage of the big matrices; compute is always fp32 (W16A32 for float16)",
+        "--weight-dtype", choices=[*sorted(KV_DTYPES), "int8", "int4"], default="float16",
+        help="storage of the big matrices; compute is always fp32 (W16A32 for float16; int8 "
+        "and int4 are weight-only quantization, M6/ADR-0015)",
     )  # fmt: skip
     ap.add_argument("--num-blocks", type=int, default=None, help="default: fill free VRAM")
     ap.add_argument(
@@ -71,6 +73,15 @@ def main() -> None:
         help="GiB of host memory for swapped-out sequences (--preemption-mode swap)",
     )  # fmt: skip
     ap.add_argument(
+        "--speculative", choices=["off", "ngram"], default="off",
+        help="speculative decoding for greedy requests: prompt-lookup (n-gram) drafts "
+        "verified in one step (M6, ADR-0014)",
+    )  # fmt: skip
+    ap.add_argument(
+        "--num-speculative-tokens", type=int, default=4,
+        help="max draft tokens per sequence per step (--speculative)",
+    )  # fmt: skip
+    ap.add_argument(
         "--num-state-slots", type=int, default=None,
         help="hybrid models: DeltaNet state slots (default: max-num-seqs if it fits)",
     )  # fmt: skip
@@ -90,9 +101,15 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
 
     model_dir = args.model_dir.expanduser()
-    model = load_model(
-        model_dir, args.device, torch.float32, weight_dtype=KV_DTYPES[args.weight_dtype]
-    )
+    quant_bits = {"int8": 8, "int4": 4}.get(args.weight_dtype)
+    stored = torch.float16 if quant_bits else KV_DTYPES[args.weight_dtype]
+    model = load_model(model_dir, args.device, torch.float32, weight_dtype=stored)
+    if quant_bits:
+        sizes = quantize_model(model, bits=quant_bits)
+        logging.getLogger("ember").info(
+            "weights: %s, projection/embedding matrices %.0f -> %.0f MiB", args.weight_dtype,
+            sizes["bytes_before"] / 2**20, sizes["bytes_after"] / 2**20,
+        )  # fmt: skip
     if isinstance(model, Qwen35Model) and args.deltanet != "auto":
         if args.deltanet == "kernel" and model.device.type != "cuda":
             raise SystemExit("the fused DeltaNet kernel needs CUDA")
@@ -112,6 +129,8 @@ def main() -> None:
             prefix_caching=args.prefix_caching,
             num_prefix_snapshots=args.num_prefix_snapshots, policy=args.scheduling_policy,
             preemption_mode=args.preemption_mode, swap_space_bytes=int(args.swap_space * 2**30),
+            speculative=None if args.speculative == "off" else args.speculative,
+            num_speculative_tokens=args.num_speculative_tokens,
             cuda_graphs={"auto": None, "on": True, "off": False}[args.cuda_graphs],
         )  # fmt: skip
     engine.start()

@@ -41,6 +41,7 @@ from ember.model.deltanet import (
 from ember.model.layers import (
     RotaryEmbedding,
     causal_attention,
+    embedding,
     linear,
     rms_norm,
     rotate_half,
@@ -376,6 +377,11 @@ class Qwen35Model:
         self.slot.update({i: j for j, i in enumerate(config.linear_layers)})
         # Serving decode rows: fused Triton DeltaNet update (M4) on CUDA, else the reference.
         self.deltanet_kernel = device.type == "cuda"
+        # Speculative verify (M6): per DeltaNet layer and verified sequence, the layer inputs of
+        # the last step's verify chunk, until `commit_verified` replays the accepted ones.
+        self._verify_si: StateInputs | None = None
+        self._verify_cache: list[tuple[DeltaNetWeights, int, int, torch.Tensor, torch.Tensor,
+                                       torch.Tensor]] = []  # fmt: skip
 
     @classmethod
     def from_pretrained(
@@ -524,7 +530,7 @@ class Qwen35Model:
         positions = torch.arange(start, start + t, device=self.device)
         cos, sin = self.rope.cos_sin(positions, self.dtype)
 
-        h = F.embedding(input_ids, self.w.embed).to(self.dtype)
+        h = embedding(input_ids, self.w.embed).to(self.dtype)
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
@@ -607,6 +613,21 @@ class Qwen35Model:
         out = out.reshape(n, c.num_heads * c.head_dim) * torch.sigmoid(gate)
         return linear(out, aw.o_proj)
 
+    def _verify_conv(
+        self, lw: DeltaNetWeights, raw: torch.Tensor, conv_l: torch.Tensor, si: StateInputs
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Causal conv + SiLU over every verify chunk at once: each chunk's tokens after its
+        slot's conv window, padded to the longest chunk. -> (post-conv rows [Nv, C] in verify
+        order, the padded window+tokens [V, C, K-1+T] for the conv-state update)."""
+        assert si.verify_chunk is not None
+        assert si.verify_pos is not None
+        v, t, ch = si.verify_slots.numel(), si.verify_max_len, raw.shape[1]  # type: ignore[union-attr]
+        pad = raw.new_zeros(v, t, ch)
+        pad[si.verify_chunk, si.verify_pos] = raw
+        full = torch.cat([conv_l[si.verify_slots], pad.transpose(1, 2)], dim=-1)
+        out = F.silu(F.conv1d(full, lw.conv1d, None, padding=0, groups=ch))  # [V, C, T]
+        return out.transpose(1, 2)[si.verify_chunk, si.verify_pos].contiguous(), full
+
     def _deltanet_paged(
         self, lw: DeltaNetWeights, x: torch.Tensor, si: StateInputs, states: StateSlotPool,
         layer: int,
@@ -635,6 +656,33 @@ class Qwen35Model:
                 if snap >= 0:
                     rec_l[snap].copy_(rec_l[slot])
                     conv_l[snap].copy_(conv_l[slot])
+
+        # Speculative verify chunks (M6, ADR-0014): run every draft position without changing
+        # the slot, so rejected drafts leave no trace; keep the layer inputs so that
+        # `commit_verified` replays only the accepted tokens into the slot afterwards.
+        if si.verifies and self.deltanet_kernel and core.is_cuda:
+            # Fused: one launch for all verify chunks; each state read once, not written.
+            from ember.kernels.deltanet_decode import gdn_verify
+
+            assert si.verify_index is not None
+            vi = si.verify_index
+            raw = mixed[vi]
+            mc, _ = self._verify_conv(lw, raw, conv_l, si)
+            g = -lw.a_log.float().exp() * F.softplus(a[vi].float() + lw.dt_bias)
+            beta = b[vi].float().sigmoid()
+            out = gdn_verify(
+                mc, g, beta, si.verify_start, si.verify_len, si.verify_slots, rec_l,  # type: ignore[arg-type]
+                c.lin_num_k_heads, c.lin_k_dim, c.lin_v_dim, write=False,
+            )  # fmt: skip
+            assert out is not None
+            core[vi] = out.to(core.dtype)
+            self._verify_cache.append((lw, layer, -1, raw, g, beta))
+        else:  # reference: the sequential pass on a copy of this layer's state, per sequence
+            for off, t, slot in si.verifies:
+                sl = slice(off, off + t)
+                conv, rec = conv_l[slot].clone(), rec_l[slot : slot + 1].clone()
+                core[sl] = self._dn_sequence(lw, mixed[sl], b[sl], a[sl], conv, rec, False)
+                self._verify_cache.append((lw, layer, slot, mixed[sl], b[sl], a[sl]))
 
         # Decode rows: all together. Gather each row's conv inputs and recurrent state from its
         # slot, run one recurrent step for the whole batch, scatter the new state back.
@@ -673,13 +721,15 @@ class Qwen35Model:
             raise ValueError("Qwen3.5 needs a state pool and chunks with state slots")
         c = self.config
         si = inp.state
+        self._verify_cache = []
+        self._verify_si = si
         if si.reset_slots.numel():
             states.reset(si.reset_slots)
         if si.restore_src is not None and si.restore_dst is not None:
             states.copy_slots(si.restore_src, si.restore_dst)
         cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
 
-        h = F.embedding(inp.input_ids, self.w.embed).to(self.dtype)
+        h = embedding(inp.input_ids, self.w.embed).to(self.dtype)
         for i, lw in enumerate(self.w.layers):
             residual = h
             x = rms_norm(h, lw.input_norm, c.rms_norm_eps)
@@ -695,3 +745,42 @@ class Qwen35Model:
 
         last = rms_norm(h[inp.logits_index], self.w.final_norm, c.rms_norm_eps)
         return linear(last, self.w.lm_head).float()
+
+    @torch.inference_mode()
+    def commit_verified(self, states: StateSlotPool, accepted: dict[int, int]) -> None:
+        """After a step with verify chunks: advance each verified sequence's DeltaNet state
+        (conv + recurrent, every layer) by its first `accepted[slot]` tokens of that chunk,
+        the last real token plus the accepted drafts (M6, ADR-0014). Replays the cached layer
+        inputs: the outputs were already used, only the state matters now."""
+        si = self._verify_si
+        n_t: torch.Tensor | None = None
+        for lw, layer, slot, mixed, b, a in self._verify_cache:
+            conv_l, rec_l = states.conv[layer], states.recurrent[layer]
+            if slot < 0:  # fused path: all verify chunks of the layer at once
+                from ember.kernels.deltanet_decode import gdn_verify
+
+                assert si is not None
+                assert si.verify_slots is not None
+                c = self.config
+                if n_t is None:
+                    n_t = torch.tensor([accepted[s] for _, _, s in si.verifies]).to(
+                        mixed.device, non_blocking=True
+                    )
+                mc, full = self._verify_conv(lw, mixed, conv_l, si)
+                gdn_verify(
+                    mc, b, a, si.verify_start, n_t, si.verify_slots, rec_l,  # type: ignore[arg-type]
+                    c.lin_num_k_heads, c.lin_k_dim, c.lin_v_dim, write=True,
+                )  # fmt: skip
+                km1 = conv_l.shape[-1]
+                cols = n_t[:, None] + torch.arange(km1, device=n_t.device)
+                conv_l[si.verify_slots] = full.gather(
+                    2, cols[:, None, :].expand(-1, full.shape[1], -1)
+                )
+                continue
+            n = accepted.get(slot, 0)
+            if n > 0:
+                self._dn_sequence(
+                    lw, mixed[:n], b[:n], a[:n], conv_l[slot], rec_l[slot : slot + 1], False
+                )
+        self._verify_cache = []
+        self._verify_si = None

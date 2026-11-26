@@ -178,6 +178,24 @@ def test_engine_fp32_prefix_cache_reproduces_golden(budget: int) -> None:
     _check(f"fp32 prefix cache, turn 3, budget {budget}", got, TOLS["paged_fp32"], engine)
 
 
+@pytest.mark.parametrize(
+    ("num_blocks", "num_slots", "max_len"), [(200, 16, 512), (8, 4, 96)],
+    ids=["roomy", "tight-pool"],
+)  # fmt: skip
+def test_engine_fp32_speculative_reproduces_golden(
+    num_blocks: int, num_slots: int, max_len: int
+) -> None:
+    """M6 on real weights: prompt-lookup drafts verified with logits at every draft position,
+    DeltaNet rolled back to the accepted prefix, and every prompt still matches HF."""
+    got, engine = _run_all(torch.float32, torch.float32, num_blocks, num_slots, max_len,
+                           speculative="ngram", num_speculative_tokens=4)  # fmt: skip
+    m = engine.metrics
+    assert m.spec_verify_chunks_total > 0, "no drafts were verified"
+    print(f"\nspec: {m.spec_accepted_tokens_total}/{m.spec_draft_tokens_total} drafts accepted"
+          f" over {m.spec_verify_chunks_total} verify chunks")  # fmt: skip
+    _check(f"fp32 speculative {num_blocks} blocks", got, TOLS["paged_fp32"], engine)
+
+
 def test_engine_serving_precision_within_tie_budget() -> None:
     got, engine = _run_all(torch.float16, torch.float16, 200, 16)
     _check("W16A32 + fp16 KV", got, TOLS["paged_w16a32_fp16kv"], engine)

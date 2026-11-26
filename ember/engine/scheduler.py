@@ -131,6 +131,9 @@ class Scheduler:
         clock: Callable[[], float] = time.monotonic,
         host_blocks: BlockAllocator | None = None,
         host_slots: SlotAllocator | None = None,
+        drafter: Callable[[SchedSeq], list[int]] | None = None,
+        max_draft_tokens: int | None = None,
+        spec_gate: Callable[[list[SchedSeq], list[list[int]]], bool] | None = None,
     ) -> None:
         if max_num_batched_tokens < 1:
             raise ValueError("max_num_batched_tokens must be >= 1")
@@ -158,6 +161,13 @@ class Scheduler:
         self.num_hit_tokens = 0  # of which served from the cache
         self.policy: Policy = make_policy(policy) if isinstance(policy, str) else policy
         self.clock = clock
+        # Speculative decoding (M6, ADR-0014): draft tokens for a decoding sequence; its decode
+        # chunk becomes a verify chunk [last token, drafts...] with logits at every position.
+        self.drafter = drafter
+        # Cap on draft tokens per step (default max_num_seqs): bounds the logits rows of a step
+        # (1 + drafts per verify chunk), which the activation profile must cover.
+        self.spec_gate = spec_gate
+        self.max_draft_tokens = self.max_num_seqs if max_draft_tokens is None else max_draft_tokens
         # Swap preemption (M5d): on when there is a host pool (with host state slots on hybrids).
         if host_blocks is not None and (slots is None) != (host_slots is None):
             raise ValueError("swap needs host state slots exactly when the model has state slots")
@@ -251,6 +261,16 @@ class Scheduler:
             restore_from=seq.restore_from, snapshots=snaps,
         )  # fmt: skip
 
+    def _verify_chunk(self, seq: SchedSeq, drafts: list[int]) -> SeqChunk:
+        """A decode chunk; with drafts, [last token, *drafts] with logits at every position."""
+        if not drafts:
+            return self._chunk(seq, 1)
+        start = seq.num_computed
+        return SeqChunk(
+            [seq.tokens[start], *drafts], start, seq.block_table, need_logits=True,
+            state_slot=seq.state_slot, num_logits=1 + len(drafts), verify=True,
+        )  # fmt: skip
+
     def _prefix_hit(self, seq: SchedSeq) -> tuple[list[int], int]:
         """(cached blocks to reuse, number of leading blocks the KV cache matched)."""
         bs = self.block_size
@@ -289,14 +309,28 @@ class Scheduler:
         if self.snapshots is not None:
             self.snapshots.new_step()
 
-        # 1. one decode token per decoding sequence; grow block tables, preempting LIFO.
+        # 1. one decode token per decoding sequence (plus its drafts, speculative decoding);
+        # grow block tables, preempting LIFO. Drafts are dropped rather than preempting for
+        # them, and capped so every decode row still fits the token budget.
+        drafts: dict[int, list[int]] = {}
+        room = self.max_num_batched_tokens - sum(not self._prefilling(s) for s in self.running)
+        room = min(room, self.max_draft_tokens)
         i = 0
         while i < len(self.running):
             seq = self.running[i]
             if self._prefilling(seq):  # blocks were allocated for all of it at admission
                 i += 1
                 continue
-            need = blocks_for(seq.num_computed + 1, bs) - len(seq.block_table)
+            d: list[int] = []
+            if self.drafter is not None and room > 0:
+                cap = min(room, self.max_model_len - len(seq.tokens) - 1)
+                d = self.drafter(seq)[: max(cap, 0)]
+                grow = blocks_for(seq.num_computed + 1 + len(d), bs) - len(seq.block_table)
+                if d and self.alloc.num_free < grow:
+                    d = []
+            room -= len(d)
+            drafts[id(seq)] = d
+            need = blocks_for(seq.num_computed + 1 + len(d), bs) - len(seq.block_table)
             while need > 0 and self.alloc.num_free < need:
                 victim = self._preempt_last()
                 preempted.append(victim)
@@ -308,9 +342,18 @@ class Scheduler:
                 seq.block_table += self.alloc.allocate_many(need)
             i += 1
         decode = [s for s in self.running if not self._prefilling(s)]
-        chunks = [self._chunk(s, 1) for s in decode]
+        # Verify the drafts only if this step is expected to pay for itself; otherwise drop them
+        # all (blocks already grown for them stay in the tables, unused until needed).
+        if (
+            self.spec_gate is not None
+            and any(drafts.values())
+            and not self.spec_gate(decode, [drafts.get(id(s), []) for s in decode])
+        ):
+            drafts = {}
+        chunks = [self._verify_chunk(s, drafts.get(id(s), [])) for s in decode]
         seqs = list(decode)
-        budget = self.max_num_batched_tokens - len(decode)
+        num_decode = sum(len(c.token_ids) for c in chunks)
+        budget = self.max_num_batched_tokens - num_decode
         n_prefill = 0
 
         # 2. continue chunked prefills, oldest first.
@@ -374,15 +417,24 @@ class Scheduler:
             budget -= n
             n_prefill += n
 
-        return StepPlan(seqs, chunks, preempted, n_prefill, len(decode), self._swap_out, swap_in)
+        return StepPlan(seqs, chunks, preempted, n_prefill, num_decode, self._swap_out, swap_in)
 
-    def on_step_done(self, plan: StepPlan) -> None:
+    def on_step_done(self, plan: StepPlan, accepted: list[int] | None = None) -> None:
         """Every chunk's tokens now have K/V in the pool (and its snapshots are written):
-        publish newly full blocks and the snapshots in the prefix cache."""
+        publish newly full blocks and the snapshots in the prefix cache.
+
+        `accepted[i]` (speculative decoding): how many drafts of verify chunk i were accepted;
+        its sequence has then computed its last token and those drafts, not the rest. Call it
+        before appending the step's new tokens; blocks are published only as far as
+        `seq.tokens` goes, the rest at a later step."""
         bs = self.block_size
-        for seq, chunk in zip(plan.seqs, plan.chunks, strict=True):
-            seq.num_computed = chunk.start + len(chunk.token_ids)
-            self.policy.on_served(seq, len(chunk.token_ids))
+        for i, (seq, chunk) in enumerate(zip(plan.seqs, plan.chunks, strict=True)):
+            n = len(chunk.token_ids)
+            if chunk.verify:
+                assert accepted is not None, "verify chunks need their accepted counts"
+                n = 1 + accepted[i]
+            seq.num_computed = chunk.start + n
+            self.policy.on_served(seq, n)
             seq.restore_from = -1  # the state was loaded before the chunk ran
             if chunk.snapshots:
                 assert self.snapshots is not None
@@ -391,7 +443,7 @@ class Scheduler:
                     self.snapshots.commit(s)
                 seq.snap_points = [(p, s) for p, s in seq.snap_points if s not in done]
             if self.prefix_caching:
-                full = seq.num_computed // bs
+                full = min(seq.num_computed, len(seq.tokens)) // bs
                 hashes = extend_chain_hashes(seq.block_hashes, seq.tokens, bs)
                 for i in range(seq.num_registered, full):
                     self.alloc.register(seq.block_table[i], hashes[i])

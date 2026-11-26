@@ -35,6 +35,11 @@ class Seq:
     done: bool = False
     first_token_time: float | None = None
     last_token_time: float | None = None
+    # speculative decoding (M6): consecutive verify steps with no draft accepted, and steps
+    # left to skip drafting (exponential backoff on prompts that do not repeat)
+    spec_misses: int = 0
+    spec_skip: int = 0
+    spec_alpha: float = 0.8  # running estimate of the per-draft acceptance rate
 
 
 class EngineBase:
