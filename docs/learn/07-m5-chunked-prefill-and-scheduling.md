@@ -1,12 +1,13 @@
-# 07 — M5: Chunked prefill (and what's next: prefix caching, scheduling policies)
+# 07 — M5: Chunked prefill and prefix caching (next: scheduling policies)
 
 M5 is about *what runs in each step* rather than how fast one step runs. Its first stage is
-chunked prefill (EVIDENCE E-22). Prefix caching and scheduling policies come next.
+chunked prefill (EVIDENCE E-22), its second prefix caching (E-23, ADR-0012). Scheduling
+policies come next.
 
 | Stage | What | Status |
 |---|---|---|
 | **a** | Chunked prefill: long prompts split across steps under a token budget | done (`6dfe9b1`, E-22) |
-| b | Prefix caching (shared prompt beginnings computed once), with DeltaNet state snapshots | planned |
+| **b** | Prefix caching (shared prompt beginnings computed once), with DeltaNet state snapshots | done (`3e525cd`, E-23) |
 | c | Scheduling policies (shortest-prompt-first, tenant fairness), swap vs recompute preemption | planned |
 
 ---
@@ -82,7 +83,96 @@ smooth streaming matters more.
 workload; budget 256 had a higher stall on light chat traffic). The next measurement is a
 per-step trace, not a guess.
 
-## Check yourself
+---
+
+# Part b: prefix caching (E-23, ADR-0012)
+
+## The problem: computing the same beginning again and again
+
+A RAG service sends every request the same 400-word context with a different question at the
+end. A chat service sends, on turn 5, the whole conversation of turns 1–4 again. Without a
+cache, every request recomputes all of that. On our shared-context workload ~400 of ~450 prompt
+tokens are the same in every request, and recomputing them is most of the work.
+
+## The idea for attention layers: share KV blocks
+
+The KV cache is already stored in 16-token blocks. Two requests whose first 400 tokens are
+identical produce identical K/V for those positions, so they can point at the *same* blocks.
+
+- **Naming a block.** A block is named by a hash of its 16 tokens *and the name of the block
+  before it* (a "chain hash"). So two blocks with the same name hold the same tokens after the
+  same whole prefix, which is what K/V depends on.
+- **Publishing.** Once a full block has been computed, the scheduler puts it in a dictionary
+  name → block.
+- **Keeping.** When a request finishes, its named blocks are not freed. They become *cached*:
+  free to be reused by a new allocation if memory runs short (least recently used first), but
+  until then any new request starting with the same tokens can take them back.
+- **Admission.** A new request looks up its blocks one by one from the start, takes the
+  longest run that is cached, and starts computing after it. It always computes at least the
+  last token, because that's where its first output comes from.
+- **Never writing into a shared block.** Only full blocks are shared, and a request only writes
+  at positions after everything it reused, so a shared block is never modified.
+
+## The hard part: DeltaNet layers have no blocks
+
+18 of Qwen3.5's 24 layers are DeltaNet layers. Instead of a growing list of K/V, each keeps one
+matrix per request that sums up *everything read so far*. You can't rebuild "the state after
+400 tokens" from blocks; you need a copy of the state taken right at token 400. That copy is
+a **snapshot**, and it's big: 19.3 MB (vs 15 KB for one KV block).
+
+- **When to take one.** Not at every block (a 4 GB GPU can hold only a few), but at two
+  places per new prompt:
+  - the **branch point**, where the prompt stops matching the cache: some earlier request
+    had exactly these tokens, so the next one probably will too;
+  - the **end of the prompt**, for the next turn of the same conversation.
+- **How, for free.** The DeltaNet layers already process each prompt on its own. At a
+  snapshot point the layer splits that pass in two and copies its state out in between. No
+  extra step and no extra weight reads.
+- **Using one.** On a hit the scheduler starts the request at the snapshot's position and the
+  model copies the snapshot into the request's own state slot before the first layer.
+
+## A bug the benchmark found (and a simulation explained)
+
+The first benchmark run used 8 snapshot slots and won big on the shared workload. But the
+unshared chat workload got 21% *slower*: 8 × 19 MB came out of the KV pool (1,157 → 335 blocks),
+so long chat batches ran out of memory and preempted.
+
+So, use 2 snapshots? The second run did that, and the shared workload stopped hitting. A
+small script replayed the real prompts through the scheduler: one at a time they hit fine, but
+when one step admitted several prompts, each one hit the shared snapshot *and* reserved an
+end-of-prompt snapshot for itself, and with only 2 slots the second reservation evicted the
+shared snapshot.
+
+The fix is to rank snapshots. One at a branch point, or one that has been hit, is *proven*. One
+at the end of a prompt is *speculative*: it pays off only if that conversation comes back. A
+speculative reservation may evict only speculative snapshots, and nothing used in the current
+step can be evicted. After that, 1, 2 and 8 slots hit equally often, and 2 is the default.
+
+## Results (E-23, final run)
+
+| Shared 450-token prompts | off | on |
+|---|---|---|
+| Throughput, offline | 182 tok/s | **506 tok/s** |
+| First token p99, offline | 8.4 s | **1.1 s** |
+| First token median, 0.5 req/s | 290 ms | **110 ms** |
+
+The chat workload (nothing shared) is unchanged, so prefix caching is now **on by default**.
+
+## Check yourself (part b)
+1. Why does the block's name include the previous block's name? What would go wrong if it
+   were only a hash of its own 16 tokens?
+2. Why are only full blocks shared? What would a shared half-full block need?
+3. Why must a request always compute at least its last prompt token, even on a 100% hit?
+4. Why can't a DeltaNet layer reuse blocks the way attention does?
+5. Why snapshot at the branch point rather than every N blocks?
+6. Run 1 made the *unshared* workload slower. Explain the chain from "8 snapshots" to
+   "preemptions".
+7. With plain LRU and 2 slots, why did *batches* of prompts evict the useful snapshot when one
+   prompt at a time didn't?
+
+---
+
+## Check yourself (part a)
 1. Why does one long prompt make *other* users' streams stutter?
 2. Why must only the last piece of a prompt be sampled? What would go wrong if every piece were?
 3. Why does the scheduler reserve memory for the whole prompt at admission, instead of piece by

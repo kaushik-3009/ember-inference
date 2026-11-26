@@ -490,3 +490,42 @@ interviewer is likely to ask, plus short answers.
     streaming. That is a product decision, so it's a flag.
   - *Why is chunking slower for the first token?* Each piece is a full forward pass that rereads
     every weight. On a memory-bound GPU that's the dominant cost.
+
+## S19. Prefix caching for a hybrid model: when the benchmark said "slower" and "no hits"
+
+- **Situation.** Requests that share a long beginning (a RAG context, earlier chat turns) were
+  recomputed from scratch every time. For the attention layers sharing paged KV blocks is a
+  known technique, but 18 of Qwen3.5's 24 layers are DeltaNet layers, whose state can't be
+  rebuilt from blocks: a hit needs a 19 MB copy of every such layer's state at that exact point.
+- **Task.** Build prefix caching for both kinds of layers, keep generation exact, and decide
+  whether it should be on by default.
+- **Action.**
+  - Chain-hashed full KV blocks with refcounts and an LRU of released-but-cached blocks; only
+    full blocks are shared, so a shared block is never written (no copy-on-write needed).
+  - For DeltaNet: snapshot slots at the end of the state pool, taken in the middle of a
+    prefill (the layer splits its per-sequence pass at the snapshot point), at the branch point
+    where a prompt stops matching the cache and at the end of the prompt. No extra step.
+  - Proved it with a scheduler simulation whose fake "KV" stores token ids and fake "state" is
+    the tuple of absorbed tokens, so any wrong reuse fails loudly; tiny dense and hybrid
+    models; and a real-weights test where follow-up turns reuse cached blocks and restored
+    snapshots and still match Hugging Face 50/50.
+  - Benchmarked on/off with a new shared-context workload plus an unshared control.
+- **Result (E-23).**
+  - Run 1 (8 snapshots): big win on shared prompts, but the *unshared* chat workload lost 21%
+    throughput. The snapshots had taken 71% of the KV pool, so long batches preempted.
+  - Run 2 (2 snapshots): the shared workload stopped hitting. A 40-line script replaying the
+    real prompts through the scheduler showed why: in a step admitting several prompts, each
+    reserved its own end-of-prompt snapshot and the second one evicted the shared snapshot.
+  - Fix: rank snapshots as proven (branch point or hit) or speculative (end of prompt); a
+    speculative one can't evict a proven one, and nothing used this step can be evicted.
+  - Run 3: shared-context throughput 2.8×, first-token p99 8.4 s → 1.1 s, light-load median
+    first token 290 → 110 ms; chat unchanged. Shipped on by default with 2 snapshots.
+- **Follow-ups.**
+  - *Why not snapshot every few blocks?* At 19 MB each, a 4 GB GPU affords a handful; the
+    branch point is the one place the cache itself proves is shared.
+  - *What did you learn?* A cache policy that is fine one request at a time can thrash under
+    batching. The cheapest way to find that was to replay the real inputs through the pure
+    scheduler, not to stare at serving numbers.
+  - *Why not a radix tree like SGLang?* It gives the same longest-prefix match; block hashing
+    was less code for block-granular reuse. A tree makes branch points explicit, which is the
+    reason to revisit it.

@@ -1270,6 +1270,86 @@ Common to E-1 through E-4:
 - **Gate:** 7/7 PASS (unit 94, integration 18, kernels 167, golden 123; 402 tests).
 - Status: MEASURED.
 
+### E-23: Prefix caching (M5, ADR-0012): on a shared 450-token context, offline throughput 2.8× and TTFT p99 8.4 → 1.1 s; at 0.5 req/s TTFT p50 290 → 110 ms; no change on chat; on by default
+- Date: 2026-11-26. Qwen3.5-0.8B, W16A32, fp16 KV, serving defaults otherwise; GPU as E-15.
+  Code: `5285d7c` (prefix caching, LRU snapshots), `3e525cd` (proven/speculative snapshot
+  policy, default 2 snapshots), branch `m5-prefix-cache`. Full KV blocks are published under a
+  BLAKE2b-128 chain hash and stay cached (LRU) after release; admission reuses the longest
+  cached run of leading blocks. Qwen3.5 additionally needs a DeltaNet state snapshot at the
+  start point: snapshot slots at the end of the state pool, written mid-prefill at the branch
+  point and the last block boundary, copied into the sequence's slot on a hit.
+- **(a) Exactness.**
+  - Scheduler simulation with a fake data plane (`tests/unit/test_prefix_cache.py`, Hypothesis,
+    200 examples): the "KV pool" stores token ids and the "state" is the tuple of absorbed
+    tokens; every chunk checks that all earlier positions hold its own tokens, that its state is
+    exactly its computed prefix, and that no write lands in a shared block; dense and hybrid,
+    budgets 1–64, tight pools with preemption, 1–4 snapshot slots.
+  - Tiny Qwen3 and Qwen3.5 engines (`test_prefix_engine.py`): shared system prompts, exact
+    repeats, budget 7 and a preempting pool; every request equals running it alone, with hits.
+  - Real weights (`test_qwen3_5_paged_engine.py::test_engine_fp32_prefix_cache_reproduces_golden`,
+    fp32): per group of 6 golden prompts, the prompt, then twice a follow-up = prompt + its
+    first 16 golden tokens, whose correct continuation is the rest of the golden output. The
+    third pass reuses cached blocks (including generated ones) and restores snapshots taken
+    mid-prefill by the second. **50/50 exact**, 0 tie exemptions, with whole prompts and at
+    budget 37; 1,488 of 3,743 prompt tokens served from the cache.
+- **(b) Serving A/B.** `WORKLOADS="shared chat" EMBER_MODEL=qwen3.5-0.8b scripts/bench_repeat.sh
+  <label> 3 inf 0.5 -- "" -- "--enable-prefix-caching [...]"`. New workload `shared`
+  (`bench/loadgen.py`): one fixed 400-word context + a 8–40-word question, 64 output tokens;
+  prompts are 430–460 tokens of which ~400 are shared. `chat` shares nothing (the control).
+  Raw: `bench/results/loadgen_pfx*`, `metrics_pfx*`, `server_pfx*`. Median [min..max] of 3.
+
+  Run 3 (final: `3e525cd`, 2 snapshots, proven/speculative policy; label `pfx3`):
+
+  | Workload | Metric | off | on |
+  |---|---|---|---|
+  | shared, offline | output tok/s | 182.1 [180.8..182.3] | **506.4** [500.6..509.6] |
+  | | TTFT p50 ms | 4,176 [4,175..4,199] | **1,028** [727..1,061] |
+  | | TTFT p99 ms | 8,439 [8,431..8,458] | **1,080** [1,057..1,091] |
+  | | ITL p99 ms | 597.6 [596.8..599.6] | **72.0** [64.1..379.0] |
+  | | TPOT p50 ms | 99.8 [99.7..101.3] | 47.2 [46.6..51.8] |
+  | shared, 0.5 req/s | TTFT p50 ms | 290.0 [288.1..291.7] | **110.2** [90.0..110.8] |
+  | | TTFT p99 ms | 923.6 [910.8..947.6] | **366.8** [352.5..384.2] |
+  | | ITL p99 ms | 264.1 [263.8..265.6] | 23.1 [22.4..24.5] |
+  | chat, offline | output tok/s | 406.1 [405.4..407.4] | 406.2 [405.3..406.5] |
+  | | TTFT p50 / p99 ms | 1,844 / 3,082 | 1,830 / 3,096 |
+  | chat, 0.5 req/s | TTFT p50 / p99 ms | 132.5 / 663.5 | 133.0 / 629.7 |
+  | | ITL p99 ms | 31.7 [26.1..35.3] | 25.1 [24.8..25.2] |
+
+  Run 1 (`5285d7c`, 8 snapshots, plain LRU; label `pfx`): shared offline 183.0 → 243.8 tok/s,
+  TTFT p50 4,392 → 1,931 ms; shared @0.5 TTFT p50 287 → 97 ms; but **chat offline 406 → 320
+  tok/s and TTFT p99 3.1 → 9.6 s, with 12–15 preemptions per run** (none with caching off). The
+  8 snapshot slots (154 MiB) came out of the KV pool: 1,157 → 335 blocks.
+
+  Run 2 (`b3f459b`, 2 snapshots, plain LRU; label `pfx2`; stopped after repeat 1 of "on"
+  because the code changed under it): chat unchanged (401 vs 407 tok/s), but the shared
+  workload lost most of its gain: offline 229 tok/s, and @0.5 TTFT p50 288 ms vs 285 off,
+  i.e. no hits. Simulation with the real tokenized prompts showed why: sequential admissions
+  hit with any slot count, but a step admitting several prompts made each reserve an
+  end-of-prompt snapshot, and with 2 slots the second reservation evicted the shared
+  branch-point snapshot itself, so every following step missed. Fixed by the
+  proven/speculative policy (ADR-0012 §2): after it, 1, 2 and 8 slots hit equally often (38/40
+  sequential, 32/40 in bursts of 4; the misses are the first admissions).
+- **Reading.**
+  - **Where the win comes from.** With ~400 of ~450 prompt tokens cached, a prefill computes
+    ~50 tokens instead of ~450. Offline, prefill was most of the work (TPOT 100 ms with every
+    step carrying prefills), so throughput nearly triples and the last request's first token
+    comes 8× sooner. At 0.5 req/s the TTFT drops by the prefill time of the shared part
+    (~180 ms), and the decode stall a prompt causes (ITL p99) drops 11× because the prompt's
+    step is short.
+  - **Snapshots compete with KV for memory.** One Qwen3.5 snapshot is 19.3 MiB, the size of
+    ~100 KV blocks. On a 4 GB GPU that is the real cost of prefix caching for hybrid models,
+    and run 1 shows it is not small. Fewer, better-chosen snapshots beat more snapshots.
+  - **No cost when nothing is shared.** Chat with caching on is within noise of off at both
+    rates (hashing ~30 blocks per request is negligible next to a 20–50 ms step).
+  - **Decision:** on by default in the server (`--no-prefix-caching` to turn off), 2 snapshots.
+- **Failures:** none in run 3 (384/384). Run 1: 1 of 384 (`ReadError('')`, chat @0.5, caching
+  on, repeat 3), the same client-side signature as E-19(c)/E-22 (Pending runs).
+- **Gate:** 7/7 PASS (unit 118, integration 18, kernels 167, golden 125; 428 tests).
+- Limitations: one shared-prefix shape (one context, short questions); no multi-turn workload
+  (exercised only by the golden test); 3 repeats; hit rate not sampled during serving (the
+  `/metrics` sampler records running/waiting/KV/preemptions only).
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -1285,5 +1365,6 @@ Common to E-1 through E-4:
 | Profile Qwen3.5 TTFT at light load (per-prompt DeltaNet prefill loop?) | torch profiler | `python -m bench.profile_step` (Qwen3.5 mode added in `0904dab`) | PENDING |
 | Explain E-15(e): M4 chat TTFT p99 at 0.5 req/s above pre-M4 (bursty: 776–1,939 ms vs 668–726) | per-step trace during chat at 0.5 req/s | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` | DONE → E-16 (mid-serving JIT compiles; fixed) |
 | M4 prefill kernels (flash-style prefill attention, chunked DeltaNet prefill) | implementation | M4 | DONE → E-19 (attention dropped: 3–6% of prefill), E-21 (DeltaNet prefill kernel) |
-| Explain the client `ReadError('')` (2 of ~1,500 requests: E-19c baseline, E-22 budget 256; status 0, nothing in the server log, later requests fine) | an occurrence with client + server timestamps | rerun `scripts/bench_repeat.sh`; correlate with uvicorn access log | OPEN |
+| Explain the client `ReadError('')` (3 of ~2,500 requests: E-19c baseline, E-22 budget 256, E-23 run 1; status 0, nothing in the server log, later requests fine) | an occurrence with client + server timestamps | rerun `scripts/bench_repeat.sh`; correlate with uvicorn access log | OPEN |
 | Explain E-22's chat anomalies (budget 512 offline throughput/TTFT spread; budget 256 chat @0.5 ITL p99 75 vs 34 ms) | per-step trace | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` with `--max-num-batched-tokens 512/256` | PENDING |
+| Multi-turn chat workload for prefix caching (next turn = history + new message) | loadgen workload | add `multiturn` to `bench/loadgen.py`; `scripts/bench_repeat.sh` on/off | PENDING |
