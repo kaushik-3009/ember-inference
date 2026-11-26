@@ -74,13 +74,14 @@ curl -sf "http://127.0.0.1:$PORT/health" >/dev/null || { echo "server not health
 [[ "$engine" == ember ]] && grep -E "paged KV|state slots|profiled" "$log" | tee "bench/results/server_${label}.log"
 
 sample_metrics() {  # Ember only: running / waiting / kv usage / preemptions every 0.5 s
-  printf 't\trunning\twaiting\tkv_usage\tpreemptions\tslot_usage\n'
+  printf 't\trunning\twaiting\tkv_usage\tpreemptions\tslot_usage\tprefix_hit_tokens\tprefix_query_tokens\n'
   while true; do
     curl -sf "http://127.0.0.1:$PORT/metrics" | awk -v t="$(date +%s.%N)" '
       /^ember_num_requests_running /{r=$2} /^ember_num_requests_waiting /{w=$2}
       /^ember_kv_cache_usage_ratio /{k=$2} /^ember_num_preemptions_total /{p=$2}
       /^ember_state_slot_usage_ratio /{s=$2}
-      END{printf "%s\t%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p, s}'
+      /^ember_prefix_cache_hit_tokens_total /{h=$2} /^ember_prefix_cache_query_tokens_total /{q=$2}
+      END{printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t, r, w, k, p, s, h, q}'
     sleep 0.5
   done
 }
@@ -94,8 +95,11 @@ for wl in ${WORKLOADS:-chat long}; do
       --rate "$rate" --label "${label}_${wl}_r${rate}" 2>&1 | grep -v "^raw:"
     if [[ -n "$sampler" ]]; then
       kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
-      awk -F'\t' 'NR>1 && $2!=""{if($2>mr)mr=$2; if($4>mk)mk=$4; if(p0=="")p0=$5; p=$5}
-        END{printf "server: peak running %d, peak kv usage %.2f, preemptions in this run %d\n", mr, mk, p-p0}' "$tsv"
+      awk -F'\t' 'NR>1 && $2!=""{if($2>mr)mr=$2; if($4>mk)mk=$4; if(p0=="")p0=$5; p=$5
+          if(h0=="")h0=$7; h=$7; if(q0=="")q0=$8; q=$8}
+        END{hr = 0; if (q - q0 > 0) hr = 100 * (h - h0) / (q - q0)
+            printf "server: peak running %d, peak kv usage %.2f, preemptions in this run %d,", mr, mk, p-p0
+            printf " prefix cache hit %.0f%% of %d tokens\n", hr, q-q0}' "$tsv"
     fi
   done
 done

@@ -12,6 +12,11 @@ Workloads are synthetic and seeded so every engine sees the same requests:
            replays the real dataset.
   long:    long-prompt summarization: prompt 450..550 words (~600-750 tokens; sized so fp32 KV fits
            max_model_len 1024 on a 4 GB GPU), output 64 tokens.
+  shared:  one fixed 400-word context + an 8..40-word question, output 64 tokens (prefix caching).
+  multiturn: conversations of 4 turns: a 120..180-word opening message, then 10..40-word
+           follow-ups; each turn resends the whole history including the server's actual
+           replies (64 tokens each), sent as soon as the previous reply ends. Conversations
+           start at rate/4 per second, so --rate is still requests per second.
 Outputs use ignore_eos + max_tokens so output lengths are identical across engines.
 Arrivals are Poisson at --rate req/s, or all at t=0 with --rate inf (offline throughput).
 """
@@ -23,6 +28,7 @@ import asyncio
 import json
 import math
 import random
+import statistics
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -187,6 +193,26 @@ class Result:
     finish_reason: str | None = None
     usage_reported: bool = False
     error: str | None = None
+    text: str = ""  # the reply (multiturn sends it back in the next turn); not written out
+    turn: int = 0  # multiturn: 0-based turn within its conversation
+
+
+TURNS = 4  # multiturn: turns per conversation
+
+
+def make_conversations(n: int, seed: int) -> list[list[Spec]]:
+    """`n` requests as ceil(n / TURNS) conversations of TURNS user messages each."""
+    rng = random.Random(seed)
+
+    def text(k: int) -> str:
+        return " ".join(rng.choice(WORDS) for _ in range(k))
+
+    convs = []
+    for _ in range(-(-n // TURNS)):
+        first = Spec(f"Let's talk about this text: {text(rng.randint(120, 180))}", 64)
+        convs.append([first] + [Spec(f"Now: {text(rng.randint(10, 40))}", 64)
+                                for _ in range(TURNS - 1)])  # fmt: skip
+    return convs
 
 
 def make_workload(name: str, n: int, seed: int) -> list[Spec]:
@@ -221,10 +247,16 @@ def make_workload(name: str, n: int, seed: int) -> list[Spec]:
     return specs
 
 
-async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Result:
+async def one(
+    client: httpx.AsyncClient,
+    url: str,
+    model: str,
+    spec: Spec,
+    history: list[dict[str, str]] | None = None,
+) -> Result:
     body = {
         "model": model,
-        "messages": [{"role": "user", "content": spec.prompt}],
+        "messages": [*(history or []), {"role": "user", "content": spec.prompt}],
         "max_tokens": spec.max_tokens,
         "temperature": 0,
         "stream": True,
@@ -256,6 +288,7 @@ async def one(client: httpx.AsyncClient, url: str, model: str, spec: Spec) -> Re
                 if ch and ch[0].get("finish_reason"):
                     res.finish_reason = ch[0]["finish_reason"]
                 if ch and ch[0].get("delta", {}).get("content"):
+                    res.text += ch[0]["delta"]["content"]
                     now = time.perf_counter()
                     if res.ttft is None:
                         res.ttft = now - t0
@@ -298,6 +331,39 @@ async def run(
         return list(results), time.perf_counter() - t0
 
 
+async def conversation(
+    client: httpx.AsyncClient, url: str, model: str, turns: list[Spec]
+) -> list[Result]:
+    """One conversation: each turn waits for the previous reply and sends the whole history."""
+    history: list[dict[str, str]] = []
+    out = []
+    for i, spec in enumerate(turns):
+        res = await one(client, url, model, spec, history)
+        res.turn = i
+        out.append(res)
+        if not res.ok:
+            break  # the rest of the conversation can't be sent
+        history += [{"role": "user", "content": spec.prompt},
+                    {"role": "assistant", "content": res.text}]  # fmt: skip
+    return out
+
+
+async def run_conversations(
+    url: str, model: str, convs: list[list[Spec]], rate: float, seed: int, concurrency: int
+) -> tuple[list[Result], float]:
+    rng = random.Random(seed + 1)
+    limits = httpx.Limits(max_connections=concurrency, max_keepalive_connections=concurrency)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(600.0), limits=limits) as client:
+        tasks = []
+        t0 = time.perf_counter()
+        for turns in convs:
+            tasks.append(asyncio.create_task(conversation(client, url, model, turns)))
+            if math.isfinite(rate):
+                await asyncio.sleep(rng.expovariate(rate / TURNS))
+        results = await asyncio.gather(*tasks)
+        return [r for conv in results for r in conv], time.perf_counter() - t0
+
+
 def summarize(results: list[Result], wall: float) -> dict[str, Any]:
     ok = [r for r in results if r.ok]
     ttft = [r.ttft for r in ok if r.ttft is not None]
@@ -327,6 +393,19 @@ def summarize(results: list[Result], wall: float) -> dict[str, Any]:
         "e2e_ms_p50": ms(pct([r.e2e for r in ok if r.e2e], 50)),
         "mean_tokens_per_chunk": (out_tokens / max(1, sum(len(r.chunk_gaps) + 1 for r in ok))),
         "first_errors": [r.error for r in results if r.error][:3],
+        # multiturn: first turns (nothing to reuse) vs follow-ups (history cached)
+        **(
+            {
+                "ttft_ms_p50_turn1": ms(pct([r.ttft for r in ok if r.turn == 0 and r.ttft], 50)),
+                "ttft_ms_p50_later": ms(pct([r.ttft for r in ok if r.turn > 0 and r.ttft], 50)),
+                "ttft_ms_p99_later": ms(pct([r.ttft for r in ok if r.turn > 0 and r.ttft], 99)),
+                "prompt_tokens_mean_later": statistics.mean(
+                    [r.prompt_tokens for r in ok if r.turn > 0] or [0]
+                ),
+            }
+            if any(r.turn for r in results)
+            else {}
+        ),
     }
 
 
@@ -334,7 +413,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="qwen3-0.6b")
-    ap.add_argument("--workload", default="chat", choices=["chat", "long", "shared"])
+    ap.add_argument("--workload", default="chat", choices=["chat", "long", "shared", "multiturn"])
     ap.add_argument("--num-requests", type=int, default=64)
     ap.add_argument(
         "--rate", type=float, default=float("inf"), help="req/s (Poisson); inf = all at t=0"
@@ -345,23 +424,38 @@ def main() -> None:
     ap.add_argument("--label", required=True)
     args = ap.parse_args()
 
-    warm = make_workload(args.workload, args.warmup, seed=999)
-    asyncio.run(run(args.url, args.model, warm, float("inf"), 0, args.concurrency))
-    specs = make_workload(args.workload, args.num_requests, args.seed)
     sampler = ClockSampler()
-    with sampler:
-        results, wall = asyncio.run(
-            run(args.url, args.model, specs, args.rate, args.seed, args.concurrency)
+    if args.workload == "multiturn":
+        warm_c = make_conversations(args.warmup, seed=999)
+        asyncio.run(
+            run_conversations(args.url, args.model, warm_c, float("inf"), 0, args.concurrency)
         )
+        convs = make_conversations(args.num_requests, args.seed)
+        with sampler:
+            results, wall = asyncio.run(
+                run_conversations(
+                    args.url, args.model, convs, args.rate, args.seed, args.concurrency
+                )
+            )
+    else:
+        warm = make_workload(args.workload, args.warmup, seed=999)
+        asyncio.run(run(args.url, args.model, warm, float("inf"), 0, args.concurrency))
+        specs = make_workload(args.workload, args.num_requests, args.seed)
+        with sampler:
+            results, wall = asyncio.run(
+                run(args.url, args.model, specs, args.rate, args.seed, args.concurrency)
+            )
     summary = summarize(results, wall)
     summary["clocks"] = sampler.summary()
     path = write_result(
         f"loadgen_{args.label}",
         {"args": {k: str(v) for k, v in vars(args).items()}, "summary": summary,
-         "per_request": [asdict(r) | {"chunk_gaps": None} for r in results]},
+         "per_request": [asdict(r) | {"chunk_gaps": None, "text": None} for r in results]},
     )  # fmt: skip
     keys = ("succeeded", "failed", "http_429", "output_tok_s", "ttft_ms_p50", "ttft_ms_p99",
             "itl_ms_p50", "itl_ms_p99", "tpot_ms_p50", "tpot_ms_p99")  # fmt: skip
+    keys += tuple(k for k in ("ttft_ms_p50_turn1", "ttft_ms_p50_later", "ttft_ms_p99_later",
+                              "prompt_tokens_mean_later") if summary.get(k) is not None)  # fmt: skip
     print(args.label, args.workload, f"rate={args.rate}",
           " ".join(f"{k}={summary[k]:.1f}" if isinstance(summary[k], float) else f"{k}={summary[k]}" for k in keys))  # fmt: skip
     print(f"raw: {path}")
