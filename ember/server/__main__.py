@@ -45,12 +45,15 @@ def main() -> None:
     )  # fmt: skip
     ap.add_argument("--num-blocks", type=int, default=None, help="default: fill free VRAM")
     ap.add_argument(
-        "--enable-prefix-caching", action="store_true",
-        help="reuse the KV (and DeltaNet state snapshots) of shared prompt prefixes (M5)",
+        "--prefix-caching", "--enable-prefix-caching", dest="prefix_caching", default=True,
+        action=argparse.BooleanOptionalAction,
+        help="reuse the KV (and DeltaNet state snapshots) of shared prompt prefixes (M5; on "
+        "by default since E-23)",
     )  # fmt: skip
     ap.add_argument(
         "--num-prefix-snapshots", type=int, default=None,
-        help="hybrid models with prefix caching: DeltaNet state snapshot slots, 19 MiB each on Qwen3.5-0.8B (default 2)",
+        help="hybrid models with prefix caching: DeltaNet state snapshot slots "
+        "(19 MiB each on Qwen3.5-0.8B; default 2)",
     )  # fmt: skip
     ap.add_argument(
         "--num-state-slots", type=int, default=None,
@@ -91,7 +94,7 @@ def main() -> None:
             max_num_batched_tokens=args.max_num_batched_tokens, block_size=args.block_size,
             kv_dtype=KV_DTYPES[args.kv_dtype], num_blocks=args.num_blocks,
             num_state_slots=args.num_state_slots, attention=args.attention,
-            prefix_caching=args.enable_prefix_caching,
+            prefix_caching=args.prefix_caching,
             num_prefix_snapshots=args.num_prefix_snapshots,
             cuda_graphs={"auto": None, "on": True, "off": False}[args.cuda_graphs],
         )  # fmt: skip
