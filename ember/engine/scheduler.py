@@ -39,6 +39,14 @@ cache (a branch point other prompts are likely to share) and its last block boun
 turn of the same conversation starts with it). The model copies the state there in the middle
 of the prefill, so taking a snapshot costs no extra step.
 
+Swap preemption (M5d, ADR-0013), when enabled with a host pool: a preempted sequence's computed
+KV blocks (and its DeltaNet state slot) are copied to host memory instead of being thrown away,
+and copied back into fresh blocks when it is readmitted, so nothing is recomputed. The plan
+carries the copies (`swap_out`, `swap_in`); the engine runs them at the start of the step,
+before the forward pass that may reuse the freed blocks. A step never has both: admission (the
+only swap-in) is skipped in a step that preempted. If the host pool is full, the victim is
+preempted by recompute as before.
+
 The scheduler owns `num_computed` (tokens whose K/V is in the pool), the block tables and the
 slot ids. The engine appends sampled tokens to `seq.tokens` and calls `on_step_done`/`finish`.
 """
@@ -76,6 +84,20 @@ class SchedSeq:
     # admission policies (M5c)
     tenant: str = "default"
     arrival: float = 0.0  # scheduler clock at `add`
+    # swap preemption (M5d): where the computed KV / DeltaNet state wait while swapped out
+    host_blocks: list[int] = field(default_factory=list)
+    host_slot: int = -1
+
+
+@dataclass(frozen=True)
+class SwapOp:
+    """Copy KV blocks gpu_blocks[i] <-> host_blocks[i] (and, hybrid, the DeltaNet state slot)
+    between the GPU pool and the host pool."""
+
+    gpu_blocks: tuple[int, ...]
+    host_blocks: tuple[int, ...]
+    gpu_slot: int = -1
+    host_slot: int = -1
 
 
 @dataclass
@@ -85,6 +107,8 @@ class StepPlan:
     preempted: list[SchedSeq]
     num_prefill_tokens: int
     num_decode_tokens: int
+    swap_out: list[SwapOp] = field(default_factory=list)  # before the step: GPU -> host
+    swap_in: list[SwapOp] = field(default_factory=list)  # before the step: host -> GPU
 
 
 def blocks_for(n_tokens: int, block_size: int) -> int:
@@ -105,6 +129,8 @@ class Scheduler:
         snapshots: SnapshotCache | None = None,
         policy: str | Policy = "fcfs",
         clock: Callable[[], float] = time.monotonic,
+        host_blocks: BlockAllocator | None = None,
+        host_slots: SlotAllocator | None = None,
     ) -> None:
         if max_num_batched_tokens < 1:
             raise ValueError("max_num_batched_tokens must be >= 1")
@@ -132,6 +158,14 @@ class Scheduler:
         self.num_hit_tokens = 0  # of which served from the cache
         self.policy: Policy = make_policy(policy) if isinstance(policy, str) else policy
         self.clock = clock
+        # Swap preemption (M5d): on when there is a host pool (with host state slots on hybrids).
+        if host_blocks is not None and (slots is None) != (host_slots is None):
+            raise ValueError("swap needs host state slots exactly when the model has state slots")
+        self.host_blocks = host_blocks
+        self.host_slots = host_slots
+        self.num_swap_outs = 0
+        self.num_swap_ins = 0
+        self._swap_out: list[SwapOp] = []
 
     @property
     def has_work(self) -> bool:
@@ -153,17 +187,28 @@ class Scheduler:
 
     def remove_waiting(self, seq: SchedSeq) -> None:
         self.waiting.remove(seq)
+        self._free_host(seq)
+
+    def _free_host(self, seq: SchedSeq) -> None:
+        if self.host_blocks is not None:
+            for b in seq.host_blocks:
+                self.host_blocks.free(b)
+        seq.host_blocks = []
+        if self.host_slots is not None and seq.host_slot >= 0:
+            self.host_slots.free(seq.host_slot)
+        seq.host_slot = -1
 
     def finish(self, seq: SchedSeq) -> None:
         """Release a running sequence (finished, cancelled or failed)."""
         self.running.remove(seq)
         self._release(seq)
 
-    def _release(self, seq: SchedSeq) -> None:
+    def _release(self, seq: SchedSeq, keep_computed: bool = False) -> None:
         for b in seq.block_table:
             self.alloc.free(b)
         seq.block_table = []
-        seq.num_computed = 0
+        if not keep_computed:
+            seq.num_computed = 0
         seq.num_registered = 0
         seq.restore_from = -1
         if self.snapshots is not None:
@@ -176,7 +221,19 @@ class Scheduler:
 
     def _preempt_last(self) -> SchedSeq:
         victim = self.running.pop()
-        self._release(victim)
+        n = blocks_for(victim.num_computed, self.block_size)
+        hb, hs = self.host_blocks, self.host_slots
+        swap = hb is not None and n > 0 and hb.num_free >= n and (hs is None or hs.num_free > 0)
+        if swap:
+            assert hb is not None
+            victim.host_blocks = hb.allocate_many(n)
+            victim.host_slot = hs.allocate() if hs is not None else -1
+            self._swap_out.append(
+                SwapOp(tuple(victim.block_table[:n]), tuple(victim.host_blocks),
+                       victim.state_slot, victim.host_slot)
+            )  # fmt: skip
+            self.num_swap_outs += 1
+        self._release(victim, keep_computed=swap)
         victim.num_preemptions += 1
         self.num_preemptions += 1
         self.waiting.appendleft(victim)
@@ -227,6 +284,8 @@ class Scheduler:
     def schedule(self) -> StepPlan:
         bs = self.block_size
         preempted: list[SchedSeq] = []
+        self._swap_out = []
+        swap_in: list[SwapOp] = []
         if self.snapshots is not None:
             self.snapshots.new_step()
 
@@ -270,7 +329,9 @@ class Scheduler:
         # cached prefix, reusing those blocks.
         while self.waiting and not preempted and budget > 0:
             seq = self._next_waiting()
-            hit, matched = self._prefix_hit(seq) if self.prefix_caching else ([], 0)
+            swapped = bool(seq.host_blocks)  # resumes from host memory: nothing to look up
+            use_cache = self.prefix_caching and not swapped
+            hit, matched = self._prefix_hit(seq) if use_cache else ([], 0)
             # reusing an evictable cached block takes it out of the allocatable pool
             reuse = sum(self.alloc.is_evictable(b) for b in hit)
             need = blocks_for(len(seq.tokens), bs) - len(hit)
@@ -284,18 +345,28 @@ class Scheduler:
             for b in hit:  # before allocating, so the allocation cannot evict them
                 self.alloc.acquire(b)
             seq.block_table = hit + self.alloc.allocate_many(need)
-            seq.num_computed = len(hit) * bs
-            seq.num_registered = len(hit)
-            if self.prefix_caching:
+            if self.slots is not None:
+                seq.state_slot = self.slots.allocate()
+            if swapped:
+                # The engine reads the host copies at the start of this step, before anything
+                # can reuse them (a step that admits has no swap-out), so free them now.
+                k = len(seq.host_blocks)
+                swap_in.append(SwapOp(tuple(seq.block_table[:k]), tuple(seq.host_blocks),
+                                      seq.state_slot, seq.host_slot))  # fmt: skip
+                self._free_host(seq)
+                seq.num_registered = 0  # republished from the new blocks in on_step_done
+                self.num_swap_ins += 1
+            else:
+                seq.num_computed = len(hit) * bs
+                seq.num_registered = len(hit)
+            if use_cache:
                 self.num_query_tokens += len(seq.tokens)
                 self.num_hit_tokens += seq.num_computed
                 seq.num_cached_tokens = seq.num_computed
-            if self.slots is not None:
-                seq.state_slot = self.slots.allocate()
-                if self.snapshots is not None:
-                    if hit:
-                        seq.restore_from = self.snapshots.use(seq.block_hashes[len(hit) - 1])
-                    self._plan_snapshots(seq, matched)
+            if self.snapshots is not None and not swapped:
+                if hit:
+                    seq.restore_from = self.snapshots.use(seq.block_hashes[len(hit) - 1])
+                self._plan_snapshots(seq, matched)
             self.running.append(seq)
             n = min(len(seq.tokens) - seq.num_computed, budget)
             chunks.append(self._chunk(seq, n))
@@ -303,7 +374,7 @@ class Scheduler:
             budget -= n
             n_prefill += n
 
-        return StepPlan(seqs, chunks, preempted, n_prefill, len(decode))
+        return StepPlan(seqs, chunks, preempted, n_prefill, len(decode), self._swap_out, swap_in)
 
     def on_step_done(self, plan: StepPlan) -> None:
         """Every chunk's tokens now have K/V in the pool (and its snapshots are written):
@@ -343,12 +414,28 @@ class Scheduler:
         assert len(refs) == self.alloc.num_used, (
             f"{self.alloc.num_used} blocks in use, {len(refs)} owned"
         )
+        host_held: list[int] = []
         for s in self.waiting:
             assert not s.block_table, "waiting seq holds blocks"
-            assert s.num_computed == 0, "waiting seq has computed tokens"
+            # swapped out: exactly its computed blocks (and its state) are in host memory
+            assert len(s.host_blocks) == blocks_for(s.num_computed, self.block_size), (
+                "waiting seq: computed tokens and host blocks disagree"
+            )
+            assert (s.host_slot >= 0) == (self.host_slots is not None and s.num_computed > 0)
+            host_held += s.host_blocks
             assert s.state_slot == -1, "waiting seq holds a state slot"
             assert not s.snap_points, "waiting seq holds snapshot reservations"
             assert s.restore_from == -1, "waiting seq has a snapshot to restore"
+        for s in self.running:
+            assert not s.host_blocks, "running seq holds host blocks"
+            assert s.host_slot == -1, "running seq holds a host slot"
+        if self.host_blocks is not None:  # host pool: every used block owned exactly once
+            self.host_blocks.check()
+            assert len(host_held) == len(set(host_held)) == self.host_blocks.num_used
+        if self.host_slots is not None:
+            self.host_slots.check()
+            held_h = [s.host_slot for s in self.waiting if s.host_slot >= 0]
+            assert len(held_h) == len(set(held_h)) == self.host_slots.num_used
         if self.snapshots is not None:
             self.snapshots.check()
         if self.slots is not None:  # I4b: one slot per running seq, none shared, none leaked

@@ -59,7 +59,7 @@ def _drive(
             )
         engine._drain_inbox(block=False)
         plan = engine.scheduler.schedule()
-        if plan.chunks:
+        if plan.chunks or plan.swap_out:
             engine.step(plan)
         step += 1
         assert step < 2000
@@ -139,3 +139,29 @@ def test_engine_failure_reports_the_exception_to_every_request(
     assert all(o.finish_reason == "error" for o in outs)
     assert all(o.error is not None and "illegal memory access" in o.error for o in outs)
     assert not engine.metrics.healthy
+
+
+@pytest.mark.parametrize("host_blocks", [64, 3], ids=["swap", "swap-pool-full-recomputes"])
+@pytest.mark.parametrize("budget", [128, 7], ids=["whole", "chunked"])
+def test_swap_preemption_matches_single_sequence(
+    ours: Qwen3Model, host_blocks: int, budget: int
+) -> None:
+    """M5d: preempted sequences are copied to host memory and back (or recomputed when the host
+    pool is full) and still generate exactly what they generate alone."""
+    work = _workload(10)
+    bb = ours.paged_kv_block_bytes(4, torch.float32)
+    engine = ContinuousBatchEngine(
+        ours, _Tok(), max_model_len=64, max_num_seqs=6, max_num_batched_tokens=budget,  # type: ignore[arg-type]
+        block_size=4, num_blocks=24, preemption_mode="swap", swap_space_bytes=host_blocks * bb,
+    )  # fmt: skip
+    got = _drive(engine, work)
+    sch = engine.scheduler
+    assert sch.num_swap_outs > 0 or host_blocks == 3, "nothing was swapped"
+    assert sch.num_swap_ins == sch.num_swap_outs
+    if host_blocks == 3:
+        assert sch.num_preemptions > sch.num_swap_outs, "host pool never full"
+    assert engine.swap is not None
+    assert engine.swap.bytes_in == engine.swap.bytes_out
+    for i, (_, prompt, mx) in enumerate(work):
+        want = greedy_generate(ours, prompt, max_new_tokens=mx, stop_token_ids=[]).tokens
+        assert got[f"r{i}"] == want, f"r{i}"

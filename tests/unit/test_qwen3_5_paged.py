@@ -152,3 +152,27 @@ def test_cancel_frees_slot_and_blocks(ours: Qwen35Model) -> None:
     assert engine.allocator.num_used == 0
     assert engine.slots.num_used == 0
     assert outs[-1].finish_reason == "cancelled"
+
+
+@pytest.mark.parametrize("host_seqs", [4, 1], ids=["swap", "one-host-slot"])
+@pytest.mark.parametrize("budget", [128, 7], ids=["whole", "chunked"])
+def test_swap_preemption_matches_single_sequence(
+    ours: Qwen35Model, host_seqs: int, budget: int
+) -> None:
+    """M5d on a hybrid model: the swapped DeltaNet state (recurrent + conv) comes back exactly;
+    with one host state slot a victim recomputes when the slot is taken."""
+    work = _workload(10)
+    per_seq = ours.state_slot_bytes + 16 * ours.paged_kv_block_bytes(BS, torch.float32)
+    engine = ContinuousBatchEngine(
+        ours, _Tok(), max_model_len=64, max_num_seqs=6, max_num_batched_tokens=budget,  # type: ignore[arg-type]
+        block_size=BS, num_blocks=24, preemption_mode="swap", swap_space_bytes=host_seqs * per_seq,
+    )  # fmt: skip
+    got = _drive(engine, work)
+    sch = engine.scheduler
+    assert sch.num_swap_outs > 0, "nothing was swapped"
+    assert sch.num_swap_ins == sch.num_swap_outs
+    assert engine.swap is not None
+    assert engine.swap.num_slots == host_seqs
+    for i, (_, prompt, mx) in enumerate(work):
+        want = greedy_generate(ours, prompt, max_new_tokens=mx, stop_token_ids=[]).tokens
+        assert got[f"r{i}"] == want, f"r{i}"

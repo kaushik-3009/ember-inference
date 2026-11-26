@@ -1,7 +1,7 @@
-# ADR-0013: Admission policies (FCFS, shortest-prompt-first with aging, tenant fairness)
+# ADR-0013: Admission policies (FCFS, shortest-prompt-first with aging, tenant fairness) and swap preemption
 
 - Status: Accepted (2026-11-26), M5
-- Evidence: E-25 (policy A/B on a two-tenant workload)
+- Evidence: E-25 (policy A/B on a two-tenant workload), E-26 (swap vs recompute)
 
 ## Context
 Since M3 the scheduler admits waiting requests in arrival order (FCFS). That is simple and
@@ -55,10 +55,32 @@ Selected with `--scheduling-policy {fair,fcfs,spf}`; the engine's own default st
 - With no backlog (1 req/s) all three policies measured the same: a policy only matters when
   requests wait.
 
-## Not decided here: swap vs recompute preemption
-Preemption still frees the victim's KV and recomputes its prompt later (M3). Swapping KV and
-DeltaNet state to host memory is the alternative; it is recorded as pending work with the
-host-memory snapshot tier (E-24), since both need the same pinned host buffer and copy path.
+### 5. Preemption swaps to host memory by default (M5d, E-26)
+Until M5d a preempted sequence lost its KV and DeltaNet state and was recomputed (prompt and
+generated tokens) when readmitted. Now, when the KV pool is full:
+- **Swap out.** The victim's computed KV blocks and its DeltaNet state slot are copied to a
+  host pool (`ember/kv/swap.py`; `--swap-space`, default 1 GiB, allocated lazily), and its GPU
+  blocks and slot are freed. It waits at the front of the queue as before, keeping
+  `num_computed`.
+- **Swap in.** On readmission it gets fresh blocks and a slot, the copies come back, and it
+  continues where it stopped. Nothing is recomputed and it skips the prefix-cache lookup.
+- **When copies run.** At the start of the step, before the forward pass that may write into
+  the freed blocks. The GPU is idle then (the previous step ended in a sync), so synchronous
+  copies through a pinned staging buffer cost only their own time. A step never has both
+  directions: admission (swap-in) is skipped in a step that preempted (swap-out).
+- **Fallback.** If the host pool can't take the victim, it is recomputed as before.
+
+Why swap, here more than in vLLM (whose V1 engine recomputes only):
+- **A hybrid model's recompute can't use the prefix cache.** A recomputed sequence needs a
+  DeltaNet snapshot at its exact position to reuse its own cached KV, and there almost never
+  is one (E-26: 0–2% of recomputed tokens hit). So recompute redoes the whole sequence.
+- **The state is big but the copy is cheap.** One round trip of a Qwen3.5-0.8B sequence (19.3
+  MiB state + 192 KiB per KV block) takes 12–17 ms vs 83–590 ms to prefill 128–1,024 tokens
+  alone (E-26).
+- Measured: +4–6% throughput and −5% TTFT p99 on workloads that preempt; identical when nothing
+  is preempted.
+- Cost: host RAM while sequences are swapped (WSL2 caps it at 7 GiB here), and more code paths
+  to keep exact (simulation, tiny-model and real-weights tests).
 
 ## Consequences
 - The scheduler's admission loop no longer pops the head of the queue; it asks the policy and
@@ -66,3 +88,7 @@ host-memory snapshot tier (E-24), since both need the same pinned host buffer an
 - Simulation tests run every policy through random workloads and check the scheduler's
   invariants and exact tokens; separate tests pin the SPF order, the aging bound, the fairness
   order and the no-banked-credit rule (`tests/unit/test_policy.py`).
+- Swap adds a third place a sequence's data can live. The scheduler's `check()` now also
+  verifies the host pool (every used host block and slot owned by exactly one swapped-out
+  waiting sequence, whose computed tokens they cover). The fake-data-plane simulation, the tiny
+  dense and hybrid engines, and the 50 real-weight golden prompts all run with swap.

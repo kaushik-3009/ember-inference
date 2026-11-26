@@ -397,7 +397,7 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   warps); the fused prefill kernel is now 2.6-6.3x faster per layer than the PyTorch chunked
   rule and serves by default (fp32 logits within 1.4e-4 of HF, greedy 50/50 exact; the PyTorch
   path is still gated bit-exact). Remaining: fused add+RMSNorm / RoPE.
-- [ ] **M5 — Prefix caching + chunked prefill + scheduling policies.** Chain-hash prefix cache with
+- [x] **M5 — Prefix caching + chunked prefill + scheduling policies.** Chain-hash prefix cache with
   refcount/COW/LRU, **DeltaNet state snapshots at block boundaries** (interval traded against
   memory; ADR), chunked prefill with a configurable token budget, swap preemption, SPF and
   tenant-fair policies.
@@ -411,8 +411,10 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   throughput 2.8x, TTFT p99 8.4 → 1.1 s; chat unchanged; on by default. Golden 50/50 exact on
   follow-up turns. (c) admission policies done 2026-11-26 (E-25, ADR-0013): fcfs, spf (with
   aging) and tenant-fair; on a two-tenant backlog the light tenant's TTFT p99 13.7 → 1.4 s
-  at no throughput cost; `fair` is the server default. Next: swap vs recompute preemption
-  (with the host-memory snapshot tier).
+  at no throughput cost; `fair` is the server default. (d) swap preemption done 2026-11-26
+  (E-26, ADR-0013 §5): KV + DeltaNet state to host memory and back, 12-17 ms per round trip
+  vs 83-590 ms of recompute; +4-6% throughput when preempting; the server default.
+  *Done 2026-11-26.* Open: a host-memory tier for prefix-cache snapshots (E-24).
 - [ ] **M6 — Speculative decoding + quantization.** n-gram/prompt-lookup drafting first, then
   MTP-head and draft-model drafting (Qwen3.5-0.8B → Qwen3.5-2B-INT8 fits in 4 GB); rejection
   sampling with recurrent-state rollback; INT8 then INT4 weight-only (AWQ/GPTQ published weights

@@ -1,0 +1,2 @@
+INFO:ember.engine:paged KV: 400 blocks x 16 tokens (torch.float16) = 75 MiB, 6400 tokens; activations reserved 0 MiB
+INFO:ember.engine:state slots: 32 x 19.3 MiB = 674 MiB (running-seq cap 32)

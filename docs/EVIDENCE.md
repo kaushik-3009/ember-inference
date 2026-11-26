@@ -1446,6 +1446,66 @@ Common to E-1 through E-4:
   t=0 or 1 req/s, nothing in between; preemption by recompute only (swap pending).
 - Status: MEASURED.
 
+### E-26: Swap preemption: a swap round trip costs 12–17 ms vs 83–590 ms of recompute; +4–6% throughput and −5% TTFT p99 when preempting, no change otherwise
+- Date: 2026-11-26. Qwen3.5-0.8B, serving defaults except a KV pool cut to 400 blocks (6,400
+  tokens; default ~951) so that offline runs preempt. Code at `aea242b` plus the uncommitted
+  M5d swap changes (ADR-0013 §5); swap space 1 GiB (2,173 host KV blocks + 32 host state
+  slots). Workloads `long` (~560-token prompts, 64 out) and `chat` (lognormal ~128 in / ~128
+  out), 48 requests each.
+- Command: `EMBER_MODEL=qwen3.5-0.8b NUM_REQUESTS=48 WORKLOADS="long chat" scripts/bench_repeat.sh
+  swp 3 inf 1 -- "--num-blocks 400" -- "--num-blocks 400 --preemption-mode swap"`. Raw:
+  `bench/results/*_swp-*`. Median [min..max] of 3 interleaved repeats; 1,152/1,152 OK.
+
+  | Offline | recompute | swap |
+  |---|---|---|
+  | **long**: preemptions (swapped) | 5–6 (0) | 5 (5) |
+  | prompt tokens prefilled (incl. recompute) | 30,292 [29,796..30,392] | 27,094 (exactly the prompts) |
+  | output tok/s | 127.8 [127.3..128.6] | **135.3** [133.8..135.9] |
+  | TTFT p50 ms | 11,781 [11,576..11,806] | **11,056** [10,986..11,289] |
+  | TTFT p99 ms | 22,747 [22,589..22,856] | **21,407** [21,311..21,637] |
+  | **chat**: preemptions (swapped) | 12 (0) | 12–13 (12–13) |
+  | prompt tokens prefilled | 10,577 [10,574..10,728] | 8,436 |
+  | output tok/s | 349.4 [346.4..353.0] | **363.5** [362.4..366.3] |
+  | TPOT p50 ms | 61.0 [60.6..61.1] | **56.9** [56.0..57.3] |
+  | TTFT p99 ms | 13,645 [13,636..13,829] | **12,997** [12,197..13,036] |
+  | ITL p99 ms | 587.5 [403.5..588.2] | 586.1 [585.7..592.7] |
+
+  At 1 req/s neither workload preempted (peak KV 47–98%) and the two modes were identical
+  (long 68.3 tok/s, TTFT p50 356–365 ms both; chat 151.7–151.8 tok/s, TTFT p99 440–482 ms both).
+
+  One round trip, measured alone (`python -m bench.swap_roundtrip` on an idle GPU, median of 10; recompute = one
+  prefill of the same length, median of 5):
+
+  | Sequence | swap out | swap in | round trip | recompute |
+  |---|---|---|---|---|
+  | 128 tokens (19.3 MiB state + 1.5 MiB KV) | 7.0 ms | 5.1 ms | **12.1 ms** | 82.6 ms |
+  | 512 tokens | 7.4 ms | 6.5 ms | **14.0 ms** | 289.6 ms |
+  | 1,024 tokens (+ 12 MiB KV) | 8.9 ms | 7.7 ms | **16.6 ms** | 590.0 ms |
+
+- **Reading.**
+  - **What recompute really costs here.** Recompute prefilled 12% (long) and 25% (chat) more
+    tokens than the prompts, the generated-so-far tokens of every victim included. On a hybrid
+    model it can't reuse its own cached KV: resuming at position p needs a DeltaNet snapshot at
+    p, and there almost never is one (0–2% of those tokens hit the prefix cache).
+  - **Why swap is cheap.** ~3 GB/s over PCIe through a pinned staging buffer: 20–31 MiB per
+    sequence in 12–17 ms, the cost of ~1 decode step. The state (19.3 MiB) dominates and is the
+    same size whatever the length, so swap wins most for long sequences (35× at 1,024 tokens).
+  - **Why the end-to-end gain is only 4–6%.** Preemptions are rare (5–13 per 48 requests), and
+    a recompute inside a batched step shares that step's weight reads, so it costs less than the
+    standalone prefill above. The decode stalls (ITL p99) are the long prefills of *new*
+    requests, which swap doesn't touch.
+  - **No cost without preemption**, and the host pool is allocated lazily (`torch.empty`), so
+    RAM is used only while something is swapped out.
+  - **Decision:** swap is the server default (ADR-0013 §5), falling back to recompute when the
+    host pool is full.
+- **Gate:** 7/7 PASS (unit 138, integration 18, kernels 167, golden 127; 450 tests).
+- **Exactness:** real weights, tight pool (8 KV blocks, 4 slots), swap on: 50/50 exact with 23
+  (whole prompts) and 21 (budget 37) swap round trips, every preemption swapped.
+- Limitations: KV pool artificially cut to force preemption; one model; preemption counts are
+  small; the swap copies are synchronous (no overlap with compute, possible only because the
+  GPU is idle at step start).
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -1465,4 +1525,4 @@ Common to E-1 through E-4:
 | Explain E-22's chat anomalies (budget 512 offline throughput/TTFT spread; budget 256 chat @0.5 ITL p99 75 vs 34 ms) | per-step trace | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` with `--max-num-batched-tokens 512/256` | PENDING |
 | Multi-turn chat workload for prefix caching (next turn = history + new message) | loadgen workload | `WORKLOADS=multiturn scripts/bench_repeat.sh` on/off | DONE → E-24 |
 | Host-memory tier for DeltaNet state snapshots (many conversations live; E-24 offline got 6–12% reuse) | implementation | M5/M6 | PENDING |
-| Swap vs recompute preemption (M5 exit; KV + DeltaNet state to pinned host memory), with an A/B on a preempting workload | implementation | M5/M6, together with the host-memory snapshot tier (same buffer and copy path) | PENDING |
+| Swap vs recompute preemption (M5 exit; KV + DeltaNet state to host memory), with an A/B on a preempting workload | implementation | M5d | DONE → E-26 |

@@ -26,6 +26,7 @@ from ember.kv.allocator import BlockAllocator
 from ember.kv.paged import SeqChunk, build_step_inputs
 from ember.kv.prefix import SnapshotCache
 from ember.kv.state import SlotAllocator
+from ember.kv.swap import HostSwapPool
 from ember.model.protocols import PagedModel
 from ember.sampling import SamplerState, SamplingParams, sample
 from ember.tokenizer import Tokenizer
@@ -58,6 +59,8 @@ class ContinuousBatchEngine(EngineBase):
         prefix_caching: bool = False,
         num_prefix_snapshots: int | None = None,
         policy: str = "fcfs",
+        preemption_mode: str = "recompute",
+        swap_space_bytes: int = 1 << 30,
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
         self.model: PagedModel = model
@@ -133,9 +136,29 @@ class ContinuousBatchEngine(EngineBase):
         )
         first_snap = self.num_state_slots + extra
         snapshots = SnapshotCache(list(range(first_snap, first_snap + n_snap))) if n_snap else None
+        # Swap preemption (M5d): a host pool sized from swap_space_bytes. Hybrid: as many host
+        # state slots as there are GPU ones, if each also fits a max-length sequence's KV;
+        # the KV blocks get the rest.
+        if preemption_mode not in ("recompute", "swap"):
+            raise ValueError(f"preemption_mode must be recompute or swap, not {preemption_mode!r}")
+        self.swap: HostSwapPool | None = None
+        host_blocks = host_slots = None
+        if preemption_mode == "swap":
+            n_hs = 0
+            if self.slot_bytes:
+                per_seq = self.slot_bytes + blocks_for(max_model_len, block_size) * self.block_bytes
+                n_hs = int(min(self.num_state_slots, swap_space_bytes // per_seq))
+            n_hb = int((swap_space_bytes - n_hs * self.slot_bytes) // self.block_bytes)
+            if n_hb < 1 or (self.slot_bytes and n_hs < 1):
+                raise ValueError("swap_space_bytes holds no swapped sequence")
+            self.swap = HostSwapPool(self.kv, self.states, n_hb, n_hs)
+            host_blocks = BlockAllocator(n_hb)
+            host_slots = SlotAllocator(n_hs) if self.slot_bytes else None
+        self.preemption_mode = preemption_mode
         self.scheduler = Scheduler(
             self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len,
             slots=self.slots, prefix_caching=prefix_caching, snapshots=snapshots, policy=policy,
+            host_blocks=host_blocks, host_slots=host_slots,
         )  # fmt: skip
         self.prefix_caching = self.scheduler.prefix_caching
         self.graphs: DecodeGraphs | None = None
@@ -174,6 +197,13 @@ class ContinuousBatchEngine(EngineBase):
             "prefix caching: %s%s; scheduling policy: %s", "on" if self.prefix_caching else "off",
             f" ({n_snap} DeltaNet state snapshots)" if n_snap else "", self.scheduler.policy.name,
         )  # fmt: skip
+        if self.swap is not None:
+            log.info(
+                "preemption: swap to host memory (%d KV blocks, %d state slots, %.0f MiB)",
+                self.swap.num_blocks, self.swap.num_slots, self.swap.num_bytes() / 2**20,
+            )  # fmt: skip
+        else:
+            log.info("preemption: recompute")
 
     # ---- memory -------------------------------------------------------------------------------
 
@@ -308,6 +338,10 @@ class ContinuousBatchEngine(EngineBase):
         if self.slots is not None:
             self.metrics.state_slot_usage = self.slots.num_used / self.slots.num_slots
         self.metrics.num_preemptions = sch.num_preemptions
+        self.metrics.swap_outs_total = sch.num_swap_outs
+        self.metrics.swap_ins_total = sch.num_swap_ins
+        if self.swap is not None:
+            self.metrics.swap_bytes_total = self.swap.bytes_out + self.swap.bytes_in
         if sch.prefix_caching:
             m = self.metrics
             m.prefix_cache_query_tokens_total = sch.num_query_tokens
@@ -325,7 +359,7 @@ class ContinuousBatchEngine(EngineBase):
                 continue
             plan = self.scheduler.schedule()
             self._update_gauges()
-            if not plan.chunks:
+            if not plan.chunks and not plan.swap_out:
                 continue
             try:
                 self.step(plan)
@@ -345,6 +379,14 @@ class ContinuousBatchEngine(EngineBase):
 
     def step(self, plan: StepPlan) -> None:
         t0 = time.monotonic()
+        if plan.swap_out or plan.swap_in:
+            # Before the forward pass: it may write into blocks/slots just swapped out, and
+            # reads the swapped-in ones. The GPU is idle here (the last step ended in a sync).
+            assert self.swap is not None
+            self.swap.swap_out(plan.swap_out)
+            self.swap.swap_in(plan.swap_in)
+        if not plan.chunks:  # every running sequence was preempted
+            return
         if self.graphs is not None and self.graphs.eligible(plan.chunks):
             logits = self.graphs.run(plan.chunks)
             self.metrics.graph_steps_total += 1

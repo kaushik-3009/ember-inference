@@ -125,9 +125,12 @@ def _simulate(
     budget: int = 64,
     num_slots: int | None = None,
     num_snaps: int = 0,
+    num_host_blocks: int = 0,
+    num_host_slots: int = 2,
 ) -> tuple[Scheduler, dict[str, list[int]]]:
     """The "KV pool" stores each token id at its slot; the "DeltaNet state" of a slot is the
-    tuple of tokens it has absorbed. Every chunk checks that all positions before it hold this
+    tuple of tokens it has absorbed. With `num_host_blocks`, preemption swaps to a fake host
+    pool (M5d) and a host block is erased once copied back. Every chunk checks that all positions before it hold this
     sequence's tokens and that its state is exactly its computed prefix."""
     slots = SlotAllocator(num_slots) if num_slots else None
     nseq = num_slots or 0
@@ -135,7 +138,11 @@ def _simulate(
     sch = Scheduler(
         BlockAllocator(num_blocks), BS, max_num_seqs, budget, MAX_LEN, slots=slots,
         prefix_caching=True, snapshots=snaps,
+        host_blocks=BlockAllocator(num_host_blocks) if num_host_blocks else None,
+        host_slots=SlotAllocator(num_host_slots) if num_host_blocks and slots else None,
     )  # fmt: skip
+    host_kv: dict[int, int] = {}
+    host_state: dict[int, tuple[int, ...]] = {}
     kv: dict[int, int] = {}
     state: dict[int, tuple[int, ...]] = {}
     target: dict[str, int] = {}
@@ -151,6 +158,21 @@ def _simulate(
             sch.add(seqs[sid])
         plan = sch.schedule()
         sch.check()
+        assert not (plan.swap_out and plan.swap_in)
+        for op in plan.swap_out:  # like the engine: copies first
+            for g, h in zip(op.gpu_blocks, op.host_blocks, strict=True):
+                for o in range(BS):
+                    if g * BS + o in kv:
+                        host_kv[h * BS + o] = kv[g * BS + o]
+            if op.host_slot >= 0:
+                host_state[op.host_slot] = state[op.gpu_slot]
+        for op in plan.swap_in:
+            for g, h in zip(op.gpu_blocks, op.host_blocks, strict=True):
+                for o in range(BS):
+                    if h * BS + o in host_kv:
+                        kv[g * BS + o] = host_kv.pop(h * BS + o)
+            if op.host_slot >= 0:
+                state[op.gpu_slot] = host_state.pop(op.host_slot)
         for ch in plan.chunks:  # like the model: resets and restores before the first layer
             if ch.start == 0 and slots is not None:
                 state[ch.state_slot] = ()
@@ -207,6 +229,7 @@ _PREFIXES = [[500 + 50 * k + j for j in range(n)] for k, n in enumerate((0, 6, 1
     num_snaps=st.integers(1, 4),
     budget=st.one_of(st.just(64), st.integers(1, 48)),
     repeat=st.booleans(),
+    host_blocks=st.sampled_from([0, 0, 3, 40]),
 )
 def test_random_shared_prefix_workloads_are_exact(
     reqs: list[tuple[int, int, int, int]],
@@ -216,13 +239,20 @@ def test_random_shared_prefix_workloads_are_exact(
     num_snaps: int,
     budget: int,
     repeat: bool,
+    host_blocks: int,
 ) -> None:
     prompts = [
         (t, _PREFIXES[k] + [9000 + 100 * (0 if repeat else i) + j for j in range(n)], mx)
         for i, (t, k, n, mx) in enumerate(reqs)
     ]
     _, out = _simulate(
-        prompts, num_blocks, max_num_seqs, budget, max_num_seqs if hybrid else None, num_snaps
+        prompts,
+        num_blocks,
+        max_num_seqs,
+        budget,
+        max_num_seqs if hybrid else None,
+        num_snaps,
+        host_blocks,
     )
     for i, (_, prompt, mx) in enumerate(prompts):
         want = list(prompt)
@@ -238,6 +268,26 @@ def test_tight_pool_with_prefix_cache_preempts_and_is_exact() -> None:
     assert sch.num_hit_tokens > 0  # recomputes after preemption hit their own cached blocks
     for i in range(4):
         assert out[f"r{i}"][:11] == [*range(100, 110), i]
+
+
+@pytest.mark.parametrize("hybrid", [False, True])
+def test_tight_pool_swaps_instead_of_recomputing(hybrid: bool) -> None:
+    prompts = [(0, [*range(100 * i, 100 * i + 11)], 30) for i in range(4)]
+    sch, out = _simulate(prompts, 14, num_slots=4 if hybrid else None, num_snaps=1,
+                         num_host_blocks=40, num_host_slots=4)  # fmt: skip
+    assert sch.num_preemptions > 0
+    assert sch.num_swap_outs == sch.num_preemptions == sch.num_swap_ins
+    assert sch.host_blocks is not None
+    assert sch.host_blocks.num_free == 40
+    for i in range(4):
+        assert out[f"r{i}"][:11] == [*range(100 * i, 100 * i + 11)]
+
+
+def test_full_host_pool_falls_back_to_recompute() -> None:
+    prompts = [(0, [*range(100 * i, 100 * i + 11)], 30) for i in range(4)]
+    sch, _ = _simulate(prompts, 14, num_host_blocks=2)  # 8 tokens: less than any victim
+    assert sch.num_preemptions > 0
+    assert sch.num_swap_outs == 0
 
 
 @pytest.mark.parametrize("budget", [64, 5])

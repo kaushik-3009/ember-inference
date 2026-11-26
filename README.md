@@ -70,7 +70,7 @@ The M4 decode step on Qwen3.5-0.8B went from **69–96 ms to 14–26 ms**, one c
   serving engine too, including under preemption (E-5, E-9, E-13, E-14). The fused DeltaNet
   prefill kernel sums in a different order (logits within 1.4e-4 of HF, same greedy tokens);
   it is tested against its own frozen bound and the PyTorch path stays bit-exact (E-21).
-- **437 tests** in four tiers (CPU unit, integration, GPU kernels, real-weight golden), run by
+- **450 tests** in four tiers (CPU unit, integration, GPU kernels, real-weight golden), run by
   [`scripts/gate.sh`](scripts/gate.sh) before every push; CPU tiers also run in CI.
 - **Kernels tested against references**, including property tests of the scheduler and its
   invariants (Hypothesis).
@@ -150,7 +150,7 @@ WORKLOADS="chat long" scripts/bench_serving.sh ember mylabel inf 0.5
 | M3 | Paged KV cache + continuous batching | done | [04](docs/learn/04-m3-paged-kv-continuous-batching.md) | E-9, E-10 |
 | M3.5 | Qwen3.5 hybrid model + W16A32 Triton GEMM | done (one open serving failure, E-14e) | [05](docs/learn/05-m3.5-fp16-weights-and-qwen3.5.md) | E-12–E-14 |
 | M4 | Triton kernels + CUDA graphs | done | [06](docs/learn/06-m4-kernels-and-cuda-graphs.md) | E-15–E-21 |
-| M5 | Prefix caching, chunked prefill, scheduling policies | chunked prefill, prefix caching and admission policies done; swap preemption next | [07](docs/learn/07-m5-chunked-prefill-and-scheduling.md) | E-22–E-25 |
+| M5 | Prefix caching, chunked prefill, scheduling policies | done: chunked prefill, prefix caching, admission policies, swap preemption | [07](docs/learn/07-m5-chunked-prefill-and-scheduling.md) | E-22–E-26 |
 | M6 | Speculative decoding + quantization | planned | | |
 | M7 | Full benchmark report | planned | | |
 

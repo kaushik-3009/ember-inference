@@ -195,3 +195,6 @@ OpenAI `user` field.
 
 **Virtual token counter.** Fair scheduling bookkeeping: a per-tenant count of the tokens the
 server has processed for it. The next request comes from the tenant with the smallest count.
+
+**Preemption (swap).** Instead of dropping a preempted sequence's KV and state, copy them to CPU
+memory and back when it resumes, so nothing is recomputed (M5d; Ember's default since E-26).

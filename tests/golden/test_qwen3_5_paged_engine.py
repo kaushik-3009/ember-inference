@@ -44,11 +44,12 @@ def _run_all(
     num_slots: int,
     max_model_len: int = 512,
     budget: int = 1024,
+    **engine_kw: Any,
 ) -> tuple[dict[int, list[int]], ContinuousBatchEngine]:
     engine = ContinuousBatchEngine(
         _model(weight_dtype), _Tok(), max_model_len=max_model_len, max_num_seqs=16,  # type: ignore[arg-type]
         max_num_batched_tokens=budget, kv_dtype=kv_dtype, num_blocks=num_blocks,
-        num_state_slots=num_slots,
+        num_state_slots=num_slots, **engine_kw,
     )  # fmt: skip
     engine.debug_checks = True  # I1, I4 and I4b after every step
     outs: dict[int, list[RequestOutput]] = {}
@@ -150,6 +151,19 @@ def test_engine_fp32_reproduces_golden(
         assert engine.metrics.chunked_prefill_steps_total > 0, "no prompt was chunked"
     _check(f"fp32 {num_blocks} blocks/{num_slots} slots/budget {budget}", got,
            TOLS["paged_fp32"], engine)  # fmt: skip
+
+
+@pytest.mark.parametrize("budget", [1024, 37], ids=["whole-prompts", "chunked-prefill"])
+def test_engine_fp32_swap_preemption_reproduces_golden(budget: int) -> None:
+    """M5d on real weights: the tight pool preempts, victims' KV and DeltaNet state go to host
+    memory and come back, and every prompt still matches HF."""
+    got, engine = _run_all(torch.float32, torch.float32, 8, 4, 96, budget,
+                           preemption_mode="swap", swap_space_bytes=256 * 2**20)  # fmt: skip
+    sch = engine.scheduler
+    assert sch.num_swap_outs > 0, "tight pool did not swap"
+    assert sch.num_swap_ins == sch.num_swap_outs
+    print(f"\nswap: {sch.num_swap_outs} swap-outs of {sch.num_preemptions} preemptions")
+    _check(f"fp32 swap preemption, budget {budget}", got, TOLS["paged_fp32"], engine)
 
 
 @pytest.mark.parametrize("budget", [1024, 37], ids=["whole-prompts", "chunked-prefill"])

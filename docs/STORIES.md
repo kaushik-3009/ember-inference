@@ -572,3 +572,36 @@ interviewer is likely to ask, plus short answers.
   - *What did the 1 req/s result teach?* A policy can only reorder a queue; without one it
     can't help. The remaining light-load tail is a single long prefill, which chunked prefill
     (E-22) addresses.
+
+## S21. Swap vs recompute preemption on a hybrid model
+
+- **Situation.** When the KV pool filled up, Ember preempted a request by dropping its KV and
+  DeltaNet state and recomputing everything later, prompt and generated tokens. vLLM's current
+  engine does the same and relies on prefix caching to make recompute cheap.
+- **Task.** Decide with data whether swapping to host memory is worth its complexity on a
+  4 GB GPU with a hybrid model, and if so build it without losing exactness.
+- **Action.**
+  - Measured first why recompute is expensive here: a recomputed Qwen3.5 request can't reuse
+    its own cached KV, because resuming at position p needs a DeltaNet snapshot at exactly p.
+    In the benchmark, 0–2% of recomputed tokens hit.
+  - Kept the scheduler pure: it decides and emits swap-out/swap-in ops in the step plan; a
+    host pool does the copies at the start of the step, when the GPU is idle after the
+    previous step's sync, so synchronous copies through pinned staging buffers cost no overlap.
+    Falls back to recompute when the host pool is full.
+  - Ordering argument: a step that preempts never admits, so swap-out and swap-in never meet
+    in one step, and host blocks can be freed as soon as they're copied back.
+  - Extended the fake-data-plane simulation (KV stores token ids, state is the tuple of
+    absorbed tokens) with a fake host pool that erases blocks once read back; tiny dense and
+    hybrid engines vs solo runs; 50 real-weight golden prompts with forced swapping.
+- **Result (E-26).** One round trip is 12–17 ms vs 83–590 ms of recompute. With a KV pool small
+  enough to preempt: +4–6% throughput and −5% first-token p99 on two workloads, 3 repeats each,
+  identical at light load. Golden 50/50 exact with 21–23 swaps. Swap became the default.
+- **Follow-ups.**
+  - *Why not async copies on a side stream?* The GPU is idle at step start anyway; overlap would
+    only matter if swaps were frequent enough to show up, and here they're ~10 per minute.
+  - *Why was the gain so much smaller than 35×?* Preemptions were rare, and a recompute inside a
+    batched step shares that step's weight reads. Swap's value grows with preemption pressure
+    and sequence length.
+  - *Why does vLLM drop swap and you add it?* For dense models with prefix caching, recompute
+    mostly hits the cache. For a hybrid model it doesn't, and the fixed-size state makes the
+    copy cheap relative to the sequence length.

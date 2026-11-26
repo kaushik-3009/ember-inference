@@ -58,6 +58,9 @@ class EngineMetrics:
         self.prefix_cache_blocks = 0  # M5: KV blocks currently in the prefix cache
         self.prefix_snapshots = 0  # M5: DeltaNet state snapshots currently cached
         self.num_preemptions = 0  # cumulative (M3 recompute preemptions)
+        self.swap_outs_total = 0  # M5d: preemptions that copied the sequence to host memory
+        self.swap_ins_total = 0  # M5d: swapped sequences copied back
+        self.swap_bytes_total = 0  # M5d: bytes copied in either direction
         self.graph_steps_total = 0  # M4: decode steps replayed from a CUDA graph
         self.chunked_prefill_steps_total = 0  # M5: steps with a mid-prompt chunk (no logits)
         self.healthy = True
@@ -82,6 +85,9 @@ class EngineMetrics:
                 ("ember_prompt_tokens_total", "counter", "Prompt tokens processed", self.prompt_tokens_total),
                 ("ember_generation_tokens_total", "counter", "Tokens generated", self.generation_tokens_total),
                 ("ember_num_preemptions_total", "counter", "Sequences preempted (KV pool full)", self.num_preemptions),
+                ("ember_swap_outs_total", "counter", "Preemptions that swapped the sequence to host memory (the rest recompute)", self.swap_outs_total),
+                ("ember_swap_ins_total", "counter", "Swapped sequences copied back to the GPU", self.swap_ins_total),
+                ("ember_swap_bytes_total", "counter", "Bytes copied between GPU and host by swapping", self.swap_bytes_total),
                 ("ember_cuda_graph_steps_total", "counter", "Decode steps replayed from a CUDA graph", self.graph_steps_total),
                 ("ember_chunked_prefill_steps_total", "counter", "Steps that ran a mid-prompt prefill chunk", self.chunked_prefill_steps_total),
                 ("ember_healthy", "gauge", "1 if the engine loop is healthy", int(self.healthy)),

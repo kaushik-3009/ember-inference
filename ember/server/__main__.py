@@ -62,6 +62,15 @@ def main() -> None:
         "(19 MiB each on Qwen3.5-0.8B; default 2)",
     )  # fmt: skip
     ap.add_argument(
+        "--preemption-mode", choices=["swap", "recompute"], default="swap",
+        help="when the KV pool is full: copy a sequence's KV (and DeltaNet state) to host "
+        "memory and back (default, E-26), or drop it and recompute it later",
+    )  # fmt: skip
+    ap.add_argument(
+        "--swap-space", type=float, default=1.0,
+        help="GiB of host memory for swapped-out sequences (--preemption-mode swap)",
+    )  # fmt: skip
+    ap.add_argument(
         "--num-state-slots", type=int, default=None,
         help="hybrid models: DeltaNet state slots (default: max-num-seqs if it fits)",
     )  # fmt: skip
@@ -102,6 +111,7 @@ def main() -> None:
             num_state_slots=args.num_state_slots, attention=args.attention,
             prefix_caching=args.prefix_caching,
             num_prefix_snapshots=args.num_prefix_snapshots, policy=args.scheduling_policy,
+            preemption_mode=args.preemption_mode, swap_space_bytes=int(args.swap_space * 2**30),
             cuda_graphs={"auto": None, "on": True, "off": False}[args.cuda_graphs],
         )  # fmt: skip
     engine.start()

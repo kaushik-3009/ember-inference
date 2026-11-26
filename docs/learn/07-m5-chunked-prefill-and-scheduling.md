@@ -2,14 +2,14 @@
 
 M5 is about *what runs in each step* rather than how fast one step runs. Its first stage is
 chunked prefill (EVIDENCE E-22), its second prefix caching (E-23, ADR-0012), its third
-admission policies (E-25, ADR-0013).
+admission policies (E-25, ADR-0013), its last swap preemption (E-26).
 
 | Stage | What | Status |
 |---|---|---|
 | **a** | Chunked prefill: long prompts split across steps under a token budget | done (`6dfe9b1`, E-22) |
 | **b** | Prefix caching (shared prompt beginnings computed once), with DeltaNet state snapshots | done (`3e525cd`, E-23) |
 | **c** | Admission policies (shortest-prompt-first, tenant fairness) | done (E-25) |
-| d | Swap vs recompute preemption | planned |
+| **d** | Swap vs recompute preemption | done (E-26) |
 
 ---
 
@@ -249,10 +249,6 @@ costs nothing when nobody sets `user`.
 - **Decision:** the server's default is now `fair`. `spf` helped just as much here but cost 2%
   throughput, and it can't help a tenant whose prompts happen to be long.
 
-**Still to do in M5:** when memory runs out a running request is preempted and later its whole
-prompt is recomputed. The alternative is to copy its KV and DeltaNet state to CPU memory and
-back ("swap"). That needs the same CPU-memory buffer as cheaper snapshots (part b), so they
-come together.
 
 ## Check yourself (part c)
 1. Why does FCFS give a short request the same p99 first token as the long ones in a backlog?
@@ -262,6 +258,77 @@ come together.
 4. Why is an idle tenant's counter raised when it returns, instead of left where it was?
 5. Why did all three policies measure the same at 1 request per second?
 6. Why can `fair` be the default without changing anything for a single client?
+
+---
+
+# Part d: swap instead of recompute (E-26, ADR-0013 §5)
+
+## The problem: preemption throws work away
+
+When the KV pool is full and a running request needs one more block, the scheduler preempts
+the most recently admitted request (since M3). It frees that request's blocks and DeltaNet
+state, puts it back at the front of the queue, and when there is room again it **recomputes**
+everything: the prompt *and* every token it had generated so far. On our chat workload with a
+small KV pool that meant prefilling 25% more tokens than the prompts contained.
+
+Prefix caching doesn't save it on Qwen3.5: to resume at token 300 the DeltaNet layers need the
+state after exactly 300 tokens, and a snapshot there almost never exists (part b).
+
+## The idea: park it in CPU memory
+
+Instead of throwing the request's data away, copy it to RAM ("swap out"), and copy it back into
+fresh blocks when it's readmitted ("swap in"):
+
+- **What moves:** the KV blocks it has computed (192 KB each) and its DeltaNet state slot
+  (19.3 MB). Together 20–31 MB.
+- **When:** at the very start of a step, before the forward pass. The previous step ended by
+  reading its sampled tokens back, so the GPU is idle and a plain synchronous copy costs only
+  the copy itself. The copy must come *before* the forward pass, because the freed blocks may be
+  handed to another request in the same step.
+- **Never both directions in one step:** the scheduler doesn't admit anything in a step that
+  preempted, and swap-in only happens at admission.
+- **If RAM runs out** (the host pool is 1 GiB by default), the victim is recomputed as before.
+
+## How fast is a copy?
+
+| Sequence | swap out + in | recompute |
+|---|---|---|
+| 128 tokens | 12 ms | 83 ms |
+| 1,024 tokens | 17 ms | 590 ms |
+
+About 3 GB/s each way. The state is the same 19.3 MB at any length, so the longer the
+sequence, the bigger swap's advantage.
+
+## Results (E-26)
+
+With the KV pool cut to 400 blocks so that requests get preempted:
+
+| | recompute | swap |
+|---|---|---|
+| Long prompts: throughput | 128 tok/s | **135 tok/s** |
+| Long prompts: first token p99 | 22.7 s | **21.4 s** |
+| Chat: throughput | 349 tok/s | **364 tok/s** |
+
+At light load nothing is preempted and the two are identical. **Swap is now the default.**
+
+Why only 4–6%: there were just 5–13 preemptions per 48 requests, and a recompute that shares a
+step with other work costs less than recomputing alone (the weights are read once per step
+either way).
+
+## Is it still exact?
+
+The scheduler simulation (fake KV that stores token ids) now swaps too, and checks that a
+swapped-in request sees exactly its own tokens and state. Tiny dense and hybrid models give the
+same output with swap as alone, also when the host pool is too small and some victims fall back
+to recompute. On the real weights, 50/50 golden prompts match with 21–23 swap round trips.
+
+## Check yourself (part d)
+1. Why does recompute redo the *generated* tokens too, not just the prompt?
+2. Why can't a recomputed Qwen3.5 request reuse its own cached KV blocks?
+3. Why must the swap-out copy happen before this step's forward pass?
+4. Why does the state's size make swap relatively better for long sequences?
+5. A swap round trip is 35× cheaper than recompute at 1,024 tokens. Why was the end-to-end
+   gain only 4–6%?
 
 ---
 
