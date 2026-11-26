@@ -52,7 +52,11 @@ class EngineMetrics:
         self.num_running = 0
         self.kv_cache_usage = 0.0  # fraction of the KV budget reserved by the running batch
         self.state_slot_usage = 0.0  # hybrid models: fraction of DeltaNet state slots held
-        self.prefix_cache_hit_rate = 0.0  # placeholder until M5 (always 0 here)
+        self.prefix_cache_hit_rate = 0.0  # M5: cached / looked-up prompt tokens (cumulative)
+        self.prefix_cache_query_tokens_total = 0  # M5: tokens looked up at admission
+        self.prefix_cache_hit_tokens_total = 0  # M5: of which served from the cache
+        self.prefix_cache_blocks = 0  # M5: KV blocks currently in the prefix cache
+        self.prefix_snapshots = 0  # M5: DeltaNet state snapshots currently cached
         self.num_preemptions = 0  # cumulative (M3 recompute preemptions)
         self.graph_steps_total = 0  # M4: decode steps replayed from a CUDA graph
         self.chunked_prefill_steps_total = 0  # M5: steps with a mid-prompt chunk (no logits)
@@ -70,7 +74,11 @@ class EngineMetrics:
                 ("ember_num_requests_running", "gauge", "Requests in the running batch", self.num_running),
                 ("ember_kv_cache_usage_ratio", "gauge", "Fraction of the KV cache in use (blocks used / total)", self.kv_cache_usage),
                 ("ember_state_slot_usage_ratio", "gauge", "Fraction of DeltaNet state slots held (hybrid models; 0 otherwise)", self.state_slot_usage),
-                ("ember_prefix_cache_hit_rate", "gauge", "Token-weighted prefix cache hit rate (M5; 0 until then)", self.prefix_cache_hit_rate),
+                ("ember_prefix_cache_hit_rate", "gauge", "Token-weighted prefix cache hit rate since start (0 with prefix caching off)", self.prefix_cache_hit_rate),
+                ("ember_prefix_cache_query_tokens_total", "counter", "Tokens looked up in the prefix cache at admission", self.prefix_cache_query_tokens_total),
+                ("ember_prefix_cache_hit_tokens_total", "counter", "Tokens served from the prefix cache (not recomputed)", self.prefix_cache_hit_tokens_total),
+                ("ember_prefix_cache_blocks", "gauge", "KV blocks held by the prefix cache (in use or evictable)", self.prefix_cache_blocks),
+                ("ember_prefix_cache_snapshots", "gauge", "DeltaNet state snapshots in the prefix cache (hybrid models)", self.prefix_snapshots),
                 ("ember_prompt_tokens_total", "counter", "Prompt tokens processed", self.prompt_tokens_total),
                 ("ember_generation_tokens_total", "counter", "Tokens generated", self.generation_tokens_total),
                 ("ember_num_preemptions_total", "counter", "Sequences preempted (KV pool full)", self.num_preemptions),

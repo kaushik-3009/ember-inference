@@ -61,6 +61,10 @@ class SeqChunk:
     block_table: Sequence[int]  # must already cover positions [0, start + len(token_ids))
     need_logits: bool = True  # sample after this chunk (False only for mid-prompt chunks, M5)
     state_slot: int = -1  # hybrid models: the sequence's DeltaNet state slot (ADR-0010)
+    # prefix caching on hybrid models (M5, ADR-0012): load the state from this snapshot slot
+    # before the step, and copy it into these snapshot slots after these positions.
+    restore_from: int = -1
+    snapshots: tuple[tuple[int, int], ...] = ()  # (position, snapshot slot), start < pos <= end
 
 
 @dataclass
@@ -110,12 +114,19 @@ class StateInputs:
     Decode rows (one token continuing a sequence) are batched: one gather of their slots per
     layer. Every other chunk (a prompt, or a recompute after preemption) runs on its own through
     the chunked prefill path, reading and writing its slot in place.
+
+    Prefix caching (M5): `restore_*` load a cached state snapshot into a sequence's slot before
+    the first layer; each prefill may list snapshot points, where every DeltaNet layer splits
+    its sequential pass and copies the state into a snapshot slot (all before the step ends).
     """
 
     decode_index: torch.Tensor  # [D] flat token index of each decode row
     decode_slots: torch.Tensor  # [D] its state slot
-    prefills: list[tuple[int, int, int, int]]  # (flat offset, num tokens, slot, start position)
+    # (flat offset, num tokens, slot, start position, ((position, snapshot slot), ...))
+    prefills: list[tuple[int, int, int, int, tuple[tuple[int, int], ...]]]
     reset_slots: torch.Tensor  # [R] slots of sequences starting this step (zeroed before use)
+    restore_src: torch.Tensor | None = None  # [P] snapshot slots to load ...
+    restore_dst: torch.Tensor | None = None  # [P] ... into these sequence slots
 
 
 def _group(
@@ -250,17 +261,21 @@ def _state_inputs(
         raise ValueError("two chunks in one step share a state slot")
     dec_idx, dec_slots, prefills = [], [], []
     for off, c in zip(offsets, chunks, strict=True):
-        if len(c.token_ids) == 1 and c.start > 0:
+        if len(c.token_ids) == 1 and c.start > 0 and not c.snapshots:
             dec_idx.append(off)
             dec_slots.append(c.state_slot)
         else:
-            prefills.append((off, len(c.token_ids), c.state_slot, c.start))
+            prefills.append((off, len(c.token_ids), c.state_slot, c.start, tuple(c.snapshots)))
     reset = [c.state_slot for c in chunks if c.start == 0]
+    restores = [(c.restore_from, c.state_slot) for c in chunks if c.restore_from >= 0]
 
     def t(x: list[int]) -> torch.Tensor:
         return torch.tensor(x, dtype=torch.long).to(device, non_blocking=True)
 
-    return StateInputs(t(dec_idx), t(dec_slots), prefills, t(reset))
+    si = StateInputs(t(dec_idx), t(dec_slots), prefills, t(reset))
+    if restores:
+        si.restore_src, si.restore_dst = t([s for s, _ in restores]), t([d for _, d in restores])
+    return si
 
 
 def paged_attention(

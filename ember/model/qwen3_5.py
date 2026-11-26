@@ -620,12 +620,21 @@ class Qwen35Model:
         conv_l, rec_l = states.conv[layer], states.recurrent[layer]
 
         # Prompts (and recomputes): one sequence at a time, chunked delta rule, in-place on
-        # the slot. Same code as the single-sequence path.
-        for off, t, slot, start in si.prefills:
-            sl = slice(off, off + t)
-            core[sl] = self._dn_sequence(
-                lw, mixed[sl], b[sl], a[sl], conv_l[slot], rec_l[slot : slot + 1], start == 0
-            )
+        # the slot. Same code as the single-sequence path. A prefix-cache snapshot point splits
+        # the pass there and copies this layer's state out (M5, ADR-0012).
+        for off, t, slot, start, snaps in si.prefills:
+            pos = start
+            for p, snap in (*snaps, (start + t, -1)):
+                if p > pos:
+                    sl = slice(off + pos - start, off + p - start)
+                    core[sl] = self._dn_sequence(
+                        lw, mixed[sl], b[sl], a[sl], conv_l[slot], rec_l[slot : slot + 1],
+                        pos == 0,
+                    )  # fmt: skip
+                    pos = p
+                if snap >= 0:
+                    rec_l[snap].copy_(rec_l[slot])
+                    conv_l[snap].copy_(conv_l[slot])
 
         # Decode rows: all together. Gather each row's conv inputs and recurrent state from its
         # slot, run one recurrent step for the whole batch, scatter the new state back.
@@ -666,6 +675,8 @@ class Qwen35Model:
         si = inp.state
         if si.reset_slots.numel():
             states.reset(si.reset_slots)
+        if si.restore_src is not None and si.restore_dst is not None:
+            states.copy_slots(si.restore_src, si.restore_dst)
         cos, sin = self.rope.cos_sin(inp.positions, self.dtype)
 
         h = F.embedding(inp.input_ids, self.w.embed).to(self.dtype)

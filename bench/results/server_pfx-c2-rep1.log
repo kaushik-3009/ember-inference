@@ -1,0 +1,3 @@
+INFO:ember.engine:profiled activation peak: 405 MiB; CUDA graph pool 92 MiB
+INFO:ember.engine:paged KV: 335 blocks x 16 tokens (torch.float16) = 63 MiB, 5360 tokens; activations reserved 538 MiB
+INFO:ember.engine:state slots: 32 x 19.3 MiB = 790 MiB (running-seq cap 32)

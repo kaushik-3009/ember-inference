@@ -70,7 +70,7 @@ The M4 decode step on Qwen3.5-0.8B went from **69–96 ms to 14–26 ms**, one c
   serving engine too, including under preemption (E-5, E-9, E-13, E-14). The fused DeltaNet
   prefill kernel sums in a different order (logits within 1.4e-4 of HF, same greedy tokens);
   it is tested against its own frozen bound and the PyTorch path stays bit-exact (E-21).
-- **402 tests** in four tiers (CPU unit, integration, GPU kernels, real-weight golden), run by
+- **428 tests** in four tiers (CPU unit, integration, GPU kernels, real-weight golden), run by
   [`scripts/gate.sh`](scripts/gate.sh) before every push; CPU tiers also run in CI.
 - **Kernels tested against references**, including property tests of the scheduler and its
   invariants (Hypothesis).
@@ -90,6 +90,11 @@ Each one is written up as an interview story in [docs/STORIES.md](docs/STORIES.m
   long-prompt TTFT by 10%. My first DeltaNet prefill kernel was 4× slower than PyTorch
   (register spills); a sweep of the compiled kernels found a spill-free shape, and the second
   version is 2.6–6.3× faster per layer, cutting Qwen3.5 long-prompt TTFT another 12% (S16, S17).
+- **Prefix caching for a hybrid model.** Shared KV blocks are the easy half; Qwen3.5's DeltaNet
+  layers need a 19 MB state snapshot at the exact reuse point, taken mid-prefill for free. The
+  benchmark caught two problems (snapshots starving the KV pool; a batch of prompts evicting
+  the one useful snapshot), both fixed: 2.8× throughput and first-token p99 8.4 → 1.1 s on a
+  shared context, no change on unshared chat (S19, ADR-0012).
 - **Honest benchmarking.** Interleaved A/B repeats with ranges, baseline commits run from git
   worktrees, regressions reported next to wins, and corrections when a result did not
   reproduce (S4, S9, S10).
@@ -104,7 +109,7 @@ launch; prefill runs eagerly ([ADR-0011](docs/ADR/), [design](docs/DESIGN.md)).
 | Path | What's there |
 |---|---|
 | [`ember/model/`](ember/model) | Qwen3 and Qwen3.5 written from scratch (RoPE, QK-norm, GQA, gated attention, Gated DeltaNet chunked + recurrent) |
-| [`ember/kv/`](ember/kv) | Paged KV cache, block tables, DeltaNet state-slot pool |
+| [`ember/kv/`](ember/kv) | Paged KV cache, block tables, prefix cache (chain hashes, snapshot cache), DeltaNet state-slot pool |
 | [`ember/engine/`](ember/engine) | Continuous-batching engine, scheduler, CUDA graph capture, memory budgeting |
 | [`ember/kernels/`](ember/kernels) | Triton kernels |
 | [`ember/server/`](ember/server) | OpenAI-compatible HTTP server with streaming |
@@ -145,7 +150,7 @@ WORKLOADS="chat long" scripts/bench_serving.sh ember mylabel inf 0.5
 | M3 | Paged KV cache + continuous batching | done | [04](docs/learn/04-m3-paged-kv-continuous-batching.md) | E-9, E-10 |
 | M3.5 | Qwen3.5 hybrid model + W16A32 Triton GEMM | done (one open serving failure, E-14e) | [05](docs/learn/05-m3.5-fp16-weights-and-qwen3.5.md) | E-12–E-14 |
 | M4 | Triton kernels + CUDA graphs | done | [06](docs/learn/06-m4-kernels-and-cuda-graphs.md) | E-15–E-21 |
-| M5 | Prefix caching, chunked prefill, scheduling policies | chunked prefill done; prefix caching, policies next | [07](docs/learn/07-m5-chunked-prefill-and-scheduling.md) | E-22 |
+| M5 | Prefix caching, chunked prefill, scheduling policies | chunked prefill and prefix caching done; policies next | [07](docs/learn/07-m5-chunked-prefill-and-scheduling.md) | E-22, E-23 |
 | M6 | Speculative decoding + quantization | planned | | |
 | M7 | Full benchmark report | planned | | |
 

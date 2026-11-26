@@ -173,6 +173,12 @@ matters a lot (chapter 01).
 
 **Chunked prefill.** Processing a long prompt over several engine steps, a piece per step, so the requests that are generating keep getting tokens in between (M5, E-22).
 
+**Prefix caching.** Keeping the KV blocks of prompts after they finish, named by a chain hash of their tokens, so a later prompt that starts with the same tokens reuses them instead of recomputing (M5, E-23, ADR-0012).
+
+**Chain hash.** A block's name computed from its own tokens and the name of the block before it, so equal names mean equal whole prefixes.
+
+**State snapshot.** A copy of every DeltaNet layer's state taken after exactly N tokens; what a hybrid model needs (besides KV blocks) to start a request at position N on a prefix-cache hit.
+
 **Token budget (`max_num_batched_tokens`).** The most tokens one engine step may process. Decode rows always run; prefill pieces fill what is left.
 
 **ITL (inter-token latency).** The gap between two consecutive streamed tokens of one reply. Its p99 shows the worst stalls a user sees, for example while another request's prompt is processed.

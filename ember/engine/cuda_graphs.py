@@ -144,10 +144,13 @@ class DecodeGraphs:
 
     def eligible(self, chunks: list[SeqChunk]) -> bool:
         """Pure decode steps that fit the largest bucket. A one-token mid-prompt chunk (chunked
-        prefill, no logits) is not a decode row: the graph samples every row."""
+        prefill, no logits) is not a decode row: the graph samples every row. Nor is a one-token
+        chunk that restores or snapshots DeltaNet state (prefix caching): the graph does neither."""
         return len(chunks) <= self.max_rows and all(
-            len(c.token_ids) == 1 and c.start > 0 and c.need_logits for c in chunks
-        )
+            len(c.token_ids) == 1 and c.start > 0 and c.need_logits
+            and c.restore_from < 0 and not c.snapshots
+            for c in chunks
+        )  # fmt: skip
 
     def run(self, chunks: list[SeqChunk]) -> torch.Tensor:
         """Logits [n, vocab] for a pure decode step, in chunk order. The returned tensor is the

@@ -405,7 +405,11 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   recompute ADR with data.
   *Progress:* (a) chunked prefill done 2026-11-26 (E-22, `6dfe9b1`): budget 256 cuts the decode
   stall (ITL p99) 604 → 180 ms on long prompts for +18% light-load TTFT; default unchanged
-  (budget = max_model_len). Golden 50/50 exact with chunking. Next: prefix caching.
+  (budget = max_model_len). Golden 50/50 exact with chunking. (b) prefix caching done
+  2026-11-26 (E-23, ADR-0012, `3e525cd`): chain-hashed KV blocks + DeltaNet state snapshots at
+  branch points and prompt ends (proven/speculative eviction, 2 slots); shared 450-token context:
+  throughput 2.8x, TTFT p99 8.4 → 1.1 s; chat unchanged; on by default. Golden 50/50 exact on
+  follow-up turns. Next: scheduling policies, swap vs recompute.
 - [ ] **M6 — Speculative decoding + quantization.** n-gram/prompt-lookup drafting first, then
   MTP-head and draft-model drafting (Qwen3.5-0.8B → Qwen3.5-2B-INT8 fits in 4 GB); rejection
   sampling with recurrent-state rollback; INT8 then INT4 weight-only (AWQ/GPTQ published weights

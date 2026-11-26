@@ -196,7 +196,18 @@ def make_workload(name: str, n: int, seed: int) -> list[Spec]:
         return " ".join(rng.choice(WORDS) for _ in range(k))
 
     specs = []
+    # "shared": one fixed ~400-word context (like a RAG system prompt) + a short question, so
+    # every prompt starts with the same ~500 tokens (prefix caching, M5).
+    context = " ".join(random.Random(4242).choice(WORDS) for _ in range(400))
     for _ in range(n):
+        if name == "shared":
+            specs.append(
+                Spec(
+                    f"Answer using the context.\n\n{context}\n\nQuestion: {text(rng.randint(8, 40))}",
+                    64,
+                )
+            )
+            continue
         if name == "chat":
             p = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 512))
             o = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 256))
@@ -323,7 +334,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="qwen3-0.6b")
-    ap.add_argument("--workload", default="chat", choices=["chat", "long"])
+    ap.add_argument("--workload", default="chat", choices=["chat", "long", "shared"])
     ap.add_argument("--num-requests", type=int, default=64)
     ap.add_argument(
         "--rate", type=float, default=float("inf"), help="req/s (Poisson); inf = all at t=0"
