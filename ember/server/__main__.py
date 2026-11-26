@@ -50,7 +50,7 @@ def main() -> None:
     )  # fmt: skip
     ap.add_argument(
         "--num-prefix-snapshots", type=int, default=None,
-        help="hybrid models with prefix caching: DeltaNet state snapshot slots (default 8)",
+        help="hybrid models with prefix caching: DeltaNet state snapshot slots, 19 MiB each on Qwen3.5-0.8B (default 2)",
     )  # fmt: skip
     ap.add_argument(
         "--num-state-slots", type=int, default=None,

@@ -191,7 +191,8 @@ class Scheduler:
         return hit, matched
 
     def _plan_snapshots(self, seq: SchedSeq, matched: int) -> None:
-        """Reserve snapshot slots at the branch point and at the last block boundary."""
+        """Reserve snapshot slots at the branch point (proven: the KV cache shows another
+        sequence shares those tokens) and at the last block boundary (speculative)."""
         assert self.snapshots is not None
         bs = self.block_size
         first = seq.num_computed // bs
@@ -199,13 +200,15 @@ class Scheduler:
         for k in sorted({matched, last}):
             if k <= first or self.snapshots.has(seq.block_hashes[k - 1]):
                 continue
-            snap = self.snapshots.reserve(seq.block_hashes[k - 1])
+            snap = self.snapshots.reserve(seq.block_hashes[k - 1], proven=k == matched)
             if snap is not None:
                 seq.snap_points.append((k * bs, snap))
 
     def schedule(self) -> StepPlan:
         bs = self.block_size
         preempted: list[SchedSeq] = []
+        if self.snapshots is not None:
+            self.snapshots.new_step()
 
         # 1. one decode token per decoding sequence; grow block tables, preempting LIFO.
         i = 0

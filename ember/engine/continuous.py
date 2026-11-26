@@ -84,7 +84,10 @@ class ContinuousBatchEngine(EngineBase):
         # Prefix caching on a hybrid model needs DeltaNet state snapshot slots (ADR-0012).
         n_snap = 0
         if prefix_caching and self.slot_bytes:
-            n_snap = 8 if num_prefix_snapshots is None else num_prefix_snapshots
+            # 2: one shared branch point + one speculative end-of-prompt snapshot (E-23: 8 slots
+            # cost 71% of the KV pool on this GPU; with the proven/speculative policy 1-2 hit
+            # as often as 8).
+            n_snap = 2 if num_prefix_snapshots is None else num_prefix_snapshots
         self.num_prefix_snapshots = n_snap
         min_blocks = blocks_for(max_model_len, block_size) + 1
         if num_blocks is None:

@@ -72,10 +72,10 @@ def test_allocator_rejects_misuse() -> None:
 
 def test_snapshot_cache_reserve_commit_evict() -> None:
     c = SnapshotCache([7, 8])
-    s1 = c.reserve(b"a")
-    s2 = c.reserve(b"b")
+    s1 = c.reserve(b"a", proven=False)
+    s2 = c.reserve(b"b", proven=False)
     assert {s1, s2} == {7, 8}
-    assert c.reserve(b"c") is None  # both being written
+    assert c.reserve(b"c", proven=True) is None  # both being written
     assert c.peek(b"a") is None  # not visible until committed
     assert c.has(b"a")
     assert s1 is not None
@@ -83,12 +83,35 @@ def test_snapshot_cache_reserve_commit_evict() -> None:
     c.commit(s1)
     c.cancel(s2)
     assert c.peek(b"a") == s1
-    assert c.reserve(b"d") == s2  # the unused slot first
+    assert c.reserve(b"d", proven=False) == s2  # the unused slot first
     c.commit(s2)
-    c.use(b"a")  # a is now most recently used, so d is evicted next
-    assert c.reserve(b"e") == s2
-    assert c.peek(b"d") is None
+    c.new_step()
+    assert c.reserve(b"e", proven=False) == s1  # LRU speculative: a
+    assert c.peek(b"a") is None
     assert c.num_evictions == 1
+    c.check()
+
+
+def test_speculative_snapshots_never_evict_proven_or_pinned_ones() -> None:
+    c = SnapshotCache([1, 2])
+    b = c.reserve(b"branch", proven=True)
+    e = c.reserve(b"end1", proven=False)
+    assert b is not None
+    assert e is not None
+    c.commit(b)
+    c.commit(e)
+    c.new_step()
+    # one step admits two prompts that both hit the branch snapshot and want end snapshots
+    assert c.use(b"branch") == b
+    assert c.reserve(b"end2", proven=False) == e  # evicts end1, not branch
+    assert c.use(b"branch") == b
+    assert c.reserve(b"end3", proven=False) is None  # only branch (pinned) left to evict
+    c.commit(e)
+    c.new_step()
+    assert c.reserve(b"branch2", proven=True) == e  # speculative end2 goes first
+    c.commit(e)
+    c.new_step()
+    assert c.reserve(b"branch3", proven=True) == b  # then the LRU proven one
     c.check()
 
 
@@ -337,7 +360,7 @@ def test_preempted_sequence_releases_its_snapshot_reservations() -> None:
     assert s.snap_points
     sch.finish(s)
     sch.check()
-    assert snaps.reserve(b"x") == 4  # the slot came back
+    assert snaps.reserve(b"x", proven=False) == 4  # the slot came back
 
 
 def test_prefix_caching_on_hybrid_without_snapshots_is_off() -> None:

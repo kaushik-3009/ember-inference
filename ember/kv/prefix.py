@@ -31,45 +31,68 @@ def extend_chain_hashes(hashes: list[bytes], tokens: list[int], block_size: int)
 
 
 class SnapshotCache:
-    """chain hash -> snapshot slot id (ids are indices into the state pool), LRU-evicted."""
+    """chain hash -> snapshot slot id (ids are indices into the state pool), LRU-evicted, with
+    two classes (E-23): a *proven* snapshot sits at a branch point several prompts share, or has
+    been hit; a *speculative* one sits at the end of a prompt and pays off only if the same
+    conversation comes back. A speculative reservation may evict only speculative snapshots, so
+    a burst of unique prompts can never push out the shared system prompt's snapshot. Snapshots
+    used since the last `new_step` are pinned (a sequence restores from them this step)."""
 
     def __init__(self, slot_ids: list[int]) -> None:
         self.capacity = len(slot_ids)
         self._unused: list[int] = list(reversed(slot_ids))
         self._by_hash: OrderedDict[bytes, int] = OrderedDict()  # committed, LRU first
-        self._pending: dict[int, bytes] = {}  # reserved slot -> hash, being written
+        self._pending: dict[int, tuple[bytes, bool]] = {}  # reserved slot -> (hash, proven)
+        self._proven: set[bytes] = set()
+        self._pinned: set[bytes] = set()
         self.num_evictions = 0
 
     def __len__(self) -> int:
         return len(self._by_hash)
 
     def has(self, h: bytes) -> bool:
-        return h in self._by_hash or h in self._pending.values()
+        return h in self._by_hash or any(x == h for x, _ in self._pending.values())
 
     def peek(self, h: bytes) -> int | None:
         return self._by_hash.get(h)
 
+    def new_step(self) -> None:
+        self._pinned.clear()
+
     def use(self, h: bytes) -> int:
-        """A hit: mark most recently used and return the slot."""
+        """A hit: the snapshot is proven, most recently used and pinned for this step."""
         self._by_hash.move_to_end(h)
+        self._proven.add(h)
+        self._pinned.add(h)
         return self._by_hash[h]
 
-    def reserve(self, h: bytes) -> int | None:
-        """A slot to write the snapshot for `h` into (evicting the LRU committed one if
-        needed), or None if every slot is pending."""
+    def reserve(self, h: bytes, proven: bool) -> int | None:
+        """A slot to write the snapshot for `h` into, or None. Evicts the least recently used
+        unpinned speculative snapshot, else (only for a proven reservation) the least recently
+        used unpinned proven one."""
         if self._unused:
             s = self._unused.pop()
-        elif self._by_hash:
-            _, s = self._by_hash.popitem(last=False)
-            self.num_evictions += 1
         else:
-            return None
-        self._pending[s] = h
+            victim = self._victim(False) or (self._victim(True) if proven else None)
+            if victim is None:
+                return None
+            s = self._by_hash.pop(victim)
+            self._proven.discard(victim)
+            self.num_evictions += 1
+        self._pending[s] = (h, proven)
         return s
 
+    def _victim(self, proven: bool) -> bytes | None:
+        for h in self._by_hash:  # LRU first
+            if (h in self._proven) == proven and h not in self._pinned:
+                return h
+        return None
+
     def commit(self, s: int) -> None:
-        h = self._pending.pop(s)
+        h, proven = self._pending.pop(s)
         self._by_hash[h] = s
+        if proven:
+            self._proven.add(h)
 
     def cancel(self, s: int) -> None:
         """The sequence left before writing the snapshot (preempted, finished, failed)."""
@@ -79,3 +102,4 @@ class SnapshotCache:
     def check(self) -> None:
         held = list(self._by_hash.values()) + list(self._pending) + self._unused
         assert len(held) == len(set(held)) == self.capacity, "snapshot slot lost or shared"
+        assert self._proven <= self._by_hash.keys(), "proven flag on an evicted snapshot"
