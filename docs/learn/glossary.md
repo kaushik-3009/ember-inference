@@ -170,3 +170,9 @@ matters a lot (chapter 01).
 **Register spill.** When a GPU kernel needs more registers than a thread can have, the compiler stores the extra values in (much slower) local memory. Many spills can make a kernel slower than the library it was meant to beat (E-19).
 
 **Roofline (check).** The fastest a piece of work could possibly run: its FLOPs divided by the peak FLOP rate, or its bytes divided by the peak memory bandwidth, whichever is larger. Comparing a measured time to it tells you how much room is left.
+
+**Chunked prefill.** Processing a long prompt over several engine steps, a piece per step, so the requests that are generating keep getting tokens in between (M5, E-22).
+
+**Token budget (`max_num_batched_tokens`).** The most tokens one engine step may process. Decode rows always run; prefill pieces fill what is left.
+
+**ITL (inter-token latency).** The gap between two consecutive streamed tokens of one reply. Its p99 shows the worst stalls a user sees, for example while another request's prompt is processed.

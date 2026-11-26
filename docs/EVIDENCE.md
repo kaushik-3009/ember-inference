@@ -1203,6 +1203,73 @@ Common to E-1 through E-4:
 - **Gate:** 7/7 PASS (unit 88, integration 18, kernels 167, golden 122; 395 tests).
 - Status: MEASURED.
 
+### E-22: Chunked prefill (M5): a 256-token budget cuts the worst decode stall 3.4× (inter-token p99 604 → 180 ms on long prompts) at the cost of +18% light-load TTFT; default left unchanged
+- Date: 2026-11-26. Qwen3.5-0.8B, W16A32, fp16 KV, serving defaults otherwise; GPU as E-15,
+  machine otherwise idle. Code at `6dfe9b1` (branch `m5-chunked-prefill`): the scheduler splits a
+  prompt that does not fit the step's remaining token budget (`--max-num-batched-tokens`)
+  across steps; decode rows always go first, then running prefills, then FCFS admission. Blocks
+  for the whole sequence are reserved at admission, so chunking never preempts. With a budget
+  ≥ every prompt this is the previous scheduler.
+- **(a) Exactness.** Hypothesis scheduler simulation (budgets 1–48, with and without preemption,
+  with and without state slots): every request's tokens equal the expected sequence, I1/I4/I4b
+  hold after every step. Tiny Qwen3 and Qwen3.5 engines at budget 7 (many 1-token mid-prompt
+  chunks) match single-sequence greedy, roomy and preempting pools. Real weights,
+  `test_qwen3_5_paged_engine.py::...[chunked-prefill]` (fp32, budget 37, so prompts split into
+  odd-sized chunks next to decode rows and the DeltaNet prefill kernel resumes from mid-prompt
+  state): **50/50 exact**, 0 tie exemptions.
+- **(b) Serving A/B.** `EMBER_MODEL=qwen3.5-0.8b scripts/bench_repeat.sh chunkpf 3 inf 0.5 --
+  "model=qwen3.5-0.8b --max-num-batched-tokens 1024" -- "... 512" -- "... 256"` at `6dfe9b1`.
+  1024 = the default (`max_model_len`), where no workload prompt is ever split. Raw:
+  `bench/results/loadgen_chunkpf-*`, `metrics_chunkpf-*`, `server_chunkpf-*`. Median
+  [min..max] of 3. ITL = gap between consecutive streamed tokens, all requests pooled: its p99
+  is the decode stall a client sees while another request's prompt is being processed.
+
+  | Workload | Metric | budget 1024 | 512 | 256 |
+  |---|---|---|---|---|
+  | long, offline | ITL p99 ms | 604.1 [604.1..611.3] | 319.8 [318.4..321.2] | **180.2** [177.7..180.3] |
+  | | TPOT p99 ms | 183.2 [181.8..186.6] | 179.1 [179.0..179.3] | 168.1 [167.8..180.3] |
+  | | output tok/s | 155.3 [155.1..156.3] | 156.8 [156.7..156.8] | 148.5 [139.5..148.9] |
+  | | TTFT p50 ms | 5,386 [5,163..5,435] | 5,253 [5,238..5,273] | 5,602 [5,570..6,455] |
+  | | TTFT p99 ms | **9,937** [9,889..9,955] | 10,486 [10,477..10,505] | 11,730 [11,696..12,579] |
+  | long, 0.5 req/s | ITL p99 ms | 297.9 [296.4..297.9] | 295.6 [294.1..295.9] | **157.1** [156.9..157.1] |
+  | | TTFT p50 ms | **343.6** [341.4..344.7] | 423.2 [391.6..457.5] | 406.6 [403.1..461.8] |
+  | | TTFT p99 ms | 1,138 [1,112..1,162] | 1,122 [1,112..1,168] | 1,119 [1,108..1,143] |
+  | chat, offline | ITL p99 ms | 588.2 [580.1..589.9] | 313.1 [311.1..313.5] | **190.9** [176.2..197.8] |
+  | | output tok/s | **398.2** [395.2..405.4] | 344.8 [317.6..378.1] | 388.2 [370.1..389.5] |
+  | | TTFT p50 ms | 1,826 [1,668..1,977] | 3,952 [2,523..5,087] | 1,712 [1,710..1,740] |
+  | | TTFT p99 ms | **3,183** [3,108..3,361] | 5,274 [3,968..6,425] | 3,939 [3,870..4,373] |
+  | chat, 0.5 req/s | ITL p99 ms | 33.9 [25.8..60.5] | 26.0 [25.0..44.4] | 74.8 [67.4..75.7] |
+  | | TTFT p50 ms | 132.6 [130.0..162.2] | 128.5 [125.3..135.2] | 127.6 [126.3..158.8] |
+  | | TTFT p99 ms | 623.9 [607.5..671.4] | 609.1 [606.4..617.5] | 623.6 [599.2..625.7] |
+
+- **Reading.**
+  - **The win is the decode stall.** With no chunking, a 520-token prompt (or a burst of chat
+    prompts) fills one ~600 ms step and every running request waits for it. Budget 256 caps
+    that step: ITL p99 −70% on long prompts (both rates) and −68% on chat offline, ranges far
+    apart. Budget 512 halves it offline but does nothing at long 0.5 req/s (a 520-token prompt
+    becomes 512 + 8, the first chunk as long as before).
+  - **The cost is first-token latency.** Each extra chunk is an extra forward pass that rereads
+    every weight: long @0.5 TTFT p50 +18% (256) / +23% (512); long offline TTFT p99 +18% (256)
+    and throughput −4%. Mean TPOT (per request) barely moves, because stalls are rare events
+    inside a 64-token reply.
+  - **Not explained:** chat offline at budget 512 had the lowest throughput and highest TTFT of
+    the three, with wide ranges (TTFT p50 2.5–5.1 s), while 256 was close to 1024; and chat @0.5
+    ITL p99 was higher at 256 (75 vs 34 ms) with tight ranges. Neither was investigated; a
+    per-step trace (`EMBER_STEP_TRACE`) is the next measurement.
+  - **Decision:** the default stays `max_num_batched_tokens = max_model_len` (no chunking for
+    these workloads), because TTFT and throughput are what the E-8/E-20 comparisons measure.
+    `--max-num-batched-tokens 256` is the setting for latency-sensitive streaming next to long
+    prompts.
+- **Failure:** 1 of 1,152 requests (budget 256, repeat 2, long @0.5) failed on the client with
+  `ReadError('')`, status 0, nothing in the server log, every later request fine. Same
+  signature as the one in E-19(c), which was on the pre-M4-prefill baseline code, so it is not
+  specific to chunking; it is not the E-14(e) sticky engine failure. Logged under Pending runs.
+- Limitations: 3 repeats; one model; synthetic prompts (chat median 120, long median 520
+  tokens); no prompt longer than 1,024, so very long prompts (where a single step would blow
+  the latency SLO outright) were not tested.
+- **Gate:** 7/7 PASS (unit 94, integration 18, kernels 167, golden 123; 402 tests).
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -1218,3 +1285,5 @@ Common to E-1 through E-4:
 | Profile Qwen3.5 TTFT at light load (per-prompt DeltaNet prefill loop?) | torch profiler | `python -m bench.profile_step` (Qwen3.5 mode added in `0904dab`) | PENDING |
 | Explain E-15(e): M4 chat TTFT p99 at 0.5 req/s above pre-M4 (bursty: 776–1,939 ms vs 668–726) | per-step trace during chat at 0.5 req/s | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` | DONE → E-16 (mid-serving JIT compiles; fixed) |
 | M4 prefill kernels (flash-style prefill attention, chunked DeltaNet prefill) | implementation | M4 | DONE → E-19 (attention dropped: 3–6% of prefill), E-21 (DeltaNet prefill kernel) |
+| Explain the client `ReadError('')` (2 of ~1,500 requests: E-19c baseline, E-22 budget 256; status 0, nothing in the server log, later requests fine) | an occurrence with client + server timestamps | rerun `scripts/bench_repeat.sh`; correlate with uvicorn access log | OPEN |
+| Explain E-22's chat anomalies (budget 512 offline throughput/TTFT spread; budget 256 chat @0.5 ITL p99 75 vs 34 ms) | per-step trace | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` with `--max-num-batched-tokens 512/256` | PENDING |

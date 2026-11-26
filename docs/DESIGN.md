@@ -403,6 +403,9 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   tenant-fair policies.
   *Exit:* hit rate + TTFT savings on the shared-prefix workload; p99 effects per policy; swap vs
   recompute ADR with data.
+  *Progress:* (a) chunked prefill done 2026-11-26 (E-22, `6dfe9b1`): budget 256 cuts the decode
+  stall (ITL p99) 604 → 180 ms on long prompts for +18% light-load TTFT; default unchanged
+  (budget = max_model_len). Golden 50/50 exact with chunking. Next: prefix caching.
 - [ ] **M6 — Speculative decoding + quantization.** n-gram/prompt-lookup drafting first, then
   MTP-head and draft-model drafting (Qwen3.5-0.8B → Qwen3.5-2B-INT8 fits in 4 GB); rejection
   sampling with recurrent-state rollback; INT8 then INT4 weight-only (AWQ/GPTQ published weights

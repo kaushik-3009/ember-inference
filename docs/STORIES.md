@@ -463,3 +463,30 @@ interviewer is likely to ask, plus short answers.
   - *Isn't non-bit-exact a regression?* It's a trade I made visible: the reference path is
     still tested bit-exact, the kernel path has a frozen, measured bound, and no greedy token
     changed. Serving uses the kernel.
+
+## S18. Chunked prefill: shipping a trade-off instead of a win
+
+- **Situation.** In the continuous-batching engine, a newly admitted prompt ran whole in one
+  step. One 520-token prompt made a ~600 ms step, so every user streaming a reply froze for
+  0.6 s (inter-token p99 604 ms).
+- **Task.** Add chunked prefill (M5) without losing exactness, and decide whether to turn it on.
+- **Action.**
+  - Changed only the scheduler: decode rows first, then the next piece of in-progress prompts,
+    then new requests; only the last piece is sampled; memory for the whole prompt is reserved
+    at admission so chunking can never trigger a preemption.
+  - Found two places where the old code assumed "one token = a decode row" (CUDA-graph
+    eligibility) and "a whole prompt is the worst case" (startup memory profiling), and fixed
+    both before they could bite.
+  - Proved it with a property test (budgets 1–48), tiny models cut into one-token pieces, and
+    the real-weight golden suite at an awkward budget of 37: 50/50 exact.
+  - Benchmarked three budgets, three interleaved repeats each, measuring the stall (ITL p99)
+    as well as TTFT and throughput.
+- **Result (E-22).** Budget 256 cut the worst stall 3.4× (604 → 180 ms) but made light-load first
+  tokens 18% slower and long-prompt throughput 4% lower. I kept the default unchanged, shipped the
+  knob, and documented when to use it, plus two anomalies I couldn't explain yet.
+- **Follow-ups.**
+  - *Why not make 256 the default?* The headline numbers (E-20 vs llama.cpp) are throughput and
+    TTFT; the right budget depends on whether users care more about first token or smooth
+    streaming. That is a product decision, so it's a flag.
+  - *Why is chunking slower for the first token?* Each piece is a full forward pass that rereads
+    every weight. On a memory-bound GPU that's the dominant cost.
