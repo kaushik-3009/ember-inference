@@ -24,6 +24,7 @@ from ember.engine.cuda_graphs import DecodeGraphs
 from ember.engine.scheduler import SchedSeq, Scheduler, StepPlan, blocks_for
 from ember.kv.allocator import BlockAllocator
 from ember.kv.paged import SeqChunk, build_step_inputs
+from ember.kv.prefix import SnapshotCache
 from ember.kv.state import SlotAllocator
 from ember.model.protocols import PagedModel
 from ember.sampling import SamplerState, SamplingParams, sample
@@ -54,6 +55,8 @@ class ContinuousBatchEngine(EngineBase):
         num_state_slots: int | None = None,
         attention: str = "auto",
         cuda_graphs: bool | None = None,
+        prefix_caching: bool = False,
+        num_prefix_snapshots: int | None = None,
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
         self.model: PagedModel = model
@@ -78,6 +81,11 @@ class ContinuousBatchEngine(EngineBase):
         self.block_bytes = model.paged_kv_block_bytes(block_size, self.kv_dtype)
         self.slot_bytes = model.state_slot_bytes  # 0 for dense models
         self.activation_reserved = 0
+        # Prefix caching on a hybrid model needs DeltaNet state snapshot slots (ADR-0012).
+        n_snap = 0
+        if prefix_caching and self.slot_bytes:
+            n_snap = 8 if num_prefix_snapshots is None else num_prefix_snapshots
+        self.num_prefix_snapshots = n_snap
         min_blocks = blocks_for(max_model_len, block_size) + 1
         if num_blocks is None:
             # Hybrid models: the state slots come out of the budget first (ADR-0010), as many
@@ -87,6 +95,7 @@ class ContinuousBatchEngine(EngineBase):
             avail = budget - self.activation_reserved
             if self.use_graphs:  # one scratch KV block + one scratch state slot for padding
                 avail -= self.block_bytes + self.slot_bytes
+            avail -= n_snap * self.slot_bytes
             if self.slot_bytes:
                 if num_state_slots is None:
                     fit = (avail - min_blocks * self.block_bytes) // self.slot_bytes
@@ -114,13 +123,17 @@ class ContinuousBatchEngine(EngineBase):
                 raise ValueError("no DeltaNet state slot fits in the memory budget")
             self.num_state_slots = num_state_slots
             self.slots = SlotAllocator(num_state_slots)
+        # State pool layout: [sequence slots | graph scratch slot | prefix-cache snapshots].
         self.states = (
-            model.new_state_pool(self.num_state_slots + extra) if self.slot_bytes else None
+            model.new_state_pool(self.num_state_slots + extra + n_snap) if self.slot_bytes else None
         )
+        first_snap = self.num_state_slots + extra
+        snapshots = SnapshotCache(list(range(first_snap, first_snap + n_snap))) if n_snap else None
         self.scheduler = Scheduler(
             self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len,
-            slots=self.slots,
+            slots=self.slots, prefix_caching=prefix_caching, snapshots=snapshots,
         )  # fmt: skip
+        self.prefix_caching = self.scheduler.prefix_caching
         self.graphs: DecodeGraphs | None = None
         if self.use_graphs:
             self.graphs = DecodeGraphs(
@@ -153,6 +166,10 @@ class ContinuousBatchEngine(EngineBase):
                 self.num_state_slots, self.slot_bytes / 2**20, self.states.num_bytes() / 2**20,
                 self.scheduler.max_num_seqs,
             )  # fmt: skip
+        log.info(
+            "prefix caching: %s%s", "on" if self.prefix_caching else "off",
+            f" ({n_snap} DeltaNet state snapshots)" if n_snap else "",
+        )  # fmt: skip
 
     # ---- memory -------------------------------------------------------------------------------
 
@@ -285,6 +302,13 @@ class ContinuousBatchEngine(EngineBase):
         if self.slots is not None:
             self.metrics.state_slot_usage = self.slots.num_used / self.slots.num_slots
         self.metrics.num_preemptions = sch.num_preemptions
+        if sch.prefix_caching:
+            m = self.metrics
+            m.prefix_cache_query_tokens_total = sch.num_query_tokens
+            m.prefix_cache_hit_tokens_total = sch.num_hit_tokens
+            m.prefix_cache_hit_rate = sch.num_hit_tokens / max(sch.num_query_tokens, 1)
+            m.prefix_cache_blocks = self.allocator.num_cached
+            m.prefix_snapshots = len(sch.snapshots) if sch.snapshots is not None else 0
 
     def _run(self) -> None:
         while not self._stop.is_set():

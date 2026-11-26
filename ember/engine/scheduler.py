@@ -26,6 +26,18 @@ sequence. With a `SlotAllocator`, admission needs a free slot as well as free bl
 running cap becomes min(max_num_seqs, num_slots), and preemption/finish free the slot too.
 A running sequence never needs a second slot, so slots never cause preemption.
 
+Prefix caching (M5, ADR-0012), when enabled: every full block is published under the chain
+hash of the tokens up to its end once its K/V is computed. At admission the scheduler looks up
+the longest run of leading full blocks already cached, takes references to them instead of new
+blocks and starts the sequence at that position (always leaving at least one token to compute,
+so the last chunk produces logits). Released hashed blocks stay cached (LRU) until a new
+allocation needs them. Hybrid models can only start where a DeltaNet state snapshot exists, so
+the hit is cut back to the longest cached prefix that has one. The scheduler reserves snapshot
+slots at up to two block boundaries of each new prefill: where the sequence stops matching the
+cache (a branch point other prompts are likely to share) and its last block boundary (a later
+turn of the same conversation starts with it). The model copies the state there in the middle
+of the prefill, so taking a snapshot costs no extra step.
+
 The scheduler owns `num_computed` (tokens whose K/V is in the pool), the block tables and the
 slot ids. The engine appends sampled tokens to `seq.tokens` and calls `on_step_done`/`finish`.
 """
@@ -38,6 +50,7 @@ from typing import Any
 
 from ember.kv.allocator import BlockAllocator
 from ember.kv.paged import SeqChunk
+from ember.kv.prefix import SnapshotCache, extend_chain_hashes
 from ember.kv.state import SlotAllocator
 
 
@@ -50,6 +63,12 @@ class SchedSeq:
     block_table: list[int] = field(default_factory=list)
     num_preemptions: int = 0
     state_slot: int = -1  # hybrid models: DeltaNet state slot while running (-1 = none)
+    # prefix caching (M5)
+    block_hashes: list[bytes] = field(default_factory=list)  # chain hashes of full blocks
+    num_registered: int = 0  # leading blocks of block_table published in the prefix cache
+    restore_from: int = -1  # snapshot slot to load the DeltaNet state from before computing
+    snap_points: list[tuple[int, int]] = field(default_factory=list)  # (position, snapshot slot)
+    num_cached_tokens: int = 0  # tokens served from the prefix cache at the last admission
 
 
 @dataclass
@@ -75,6 +94,8 @@ class Scheduler:
         max_model_len: int,
         watermark_blocks: int = 1,
         slots: SlotAllocator | None = None,
+        prefix_caching: bool = False,
+        snapshots: SnapshotCache | None = None,
     ) -> None:
         if max_num_batched_tokens < 1:
             raise ValueError("max_num_batched_tokens must be >= 1")
@@ -92,6 +113,14 @@ class Scheduler:
         self.waiting: deque[SchedSeq] = deque()
         self.running: list[SchedSeq] = []  # in admission order (preempt from the end)
         self.num_preemptions = 0
+        # Hybrid models need state snapshots to start mid-sequence; with no snapshot slots no
+        # hit is possible, so prefix caching stays off.
+        self.prefix_caching = prefix_caching and (
+            slots is None or (snapshots is not None and snapshots.capacity > 0)
+        )
+        self.snapshots = snapshots if self.prefix_caching and slots is not None else None
+        self.num_query_tokens = 0  # tokens looked up at admission (prefix caching on)
+        self.num_hit_tokens = 0  # of which served from the cache
 
     @property
     def has_work(self) -> bool:
@@ -115,6 +144,12 @@ class Scheduler:
             self.alloc.free(b)
         seq.block_table = []
         seq.num_computed = 0
+        seq.num_registered = 0
+        seq.restore_from = -1
+        if self.snapshots is not None:
+            for _, snap in seq.snap_points:
+                self.snapshots.cancel(snap)
+        seq.snap_points = []
         if self.slots is not None and seq.state_slot >= 0:
             self.slots.free(seq.state_slot)
         seq.state_slot = -1
@@ -132,10 +167,41 @@ class Scheduler:
 
     def _chunk(self, seq: SchedSeq, n: int) -> SeqChunk:
         start = seq.num_computed
+        snaps = tuple((p, s) for p, s in seq.snap_points if start < p <= start + n)
         return SeqChunk(
             seq.tokens[start : start + n], start, seq.block_table,
             need_logits=start + n == len(seq.tokens), state_slot=seq.state_slot,
+            restore_from=seq.restore_from, snapshots=snaps,
         )  # fmt: skip
+
+    def _prefix_hit(self, seq: SchedSeq) -> tuple[list[int], int]:
+        """(cached blocks to reuse, number of leading blocks the KV cache matched)."""
+        bs = self.block_size
+        hashes = extend_chain_hashes(seq.block_hashes, seq.tokens, bs)
+        hit: list[int] = []
+        for h in hashes[: (len(seq.tokens) - 1) // bs]:  # leave >= 1 token to compute
+            b = self.alloc.lookup(h)
+            if b is None:
+                break
+            hit.append(b)
+        matched = len(hit)
+        if self.snapshots is not None:  # hybrid: only where the DeltaNet state is known
+            while hit and self.snapshots.peek(hashes[len(hit) - 1]) is None:
+                hit.pop()
+        return hit, matched
+
+    def _plan_snapshots(self, seq: SchedSeq, matched: int) -> None:
+        """Reserve snapshot slots at the branch point and at the last block boundary."""
+        assert self.snapshots is not None
+        bs = self.block_size
+        first = seq.num_computed // bs
+        last = (len(seq.tokens) - 1) // bs
+        for k in sorted({matched, last}):
+            if k <= first or self.snapshots.has(seq.block_hashes[k - 1]):
+                continue
+            snap = self.snapshots.reserve(seq.block_hashes[k - 1])
+            if snap is not None:
+                seq.snap_points.append((k * bs, snap))
 
     def schedule(self) -> StepPlan:
         bs = self.block_size
@@ -177,22 +243,38 @@ class Scheduler:
                 n_prefill += n
 
         # 3. admit FCFS (whole remaining sequence: prompt, or prompt + generated on recompute),
-        # its first chunk as large as the budget allows.
+        # its first chunk as large as the budget allows. With prefix caching it starts after its
+        # cached prefix, reusing those blocks.
         while self.waiting and not preempted and budget > 0:
             seq = self.waiting[0]
-            need = blocks_for(len(seq.tokens), bs)
+            hit, matched = self._prefix_hit(seq) if self.prefix_caching else ([], 0)
+            # reusing an evictable cached block takes it out of the allocatable pool
+            reuse = sum(self.alloc.is_evictable(b) for b in hit)
+            need = blocks_for(len(seq.tokens), bs) - len(hit)
             if (
                 len(self.running) >= self.max_num_seqs
-                or self.alloc.num_free - need < self.watermark
+                or self.alloc.num_free - reuse - need < self.watermark
                 or (self.slots is not None and self.slots.num_free == 0)
             ):
                 break  # FCFS: never skip the head of the queue
             self.waiting.popleft()
-            seq.block_table = self.alloc.allocate_many(need)
+            for b in hit:  # before allocating, so the allocation cannot evict them
+                self.alloc.acquire(b)
+            seq.block_table = hit + self.alloc.allocate_many(need)
+            seq.num_computed = len(hit) * bs
+            seq.num_registered = len(hit)
+            if self.prefix_caching:
+                self.num_query_tokens += len(seq.tokens)
+                self.num_hit_tokens += seq.num_computed
+                seq.num_cached_tokens = seq.num_computed
             if self.slots is not None:
                 seq.state_slot = self.slots.allocate()
+                if self.snapshots is not None:
+                    if hit:
+                        seq.restore_from = self.snapshots.use(seq.block_hashes[len(hit) - 1])
+                    self._plan_snapshots(seq, matched)
             self.running.append(seq)
-            n = min(len(seq.tokens), budget)
+            n = min(len(seq.tokens) - seq.num_computed, budget)
             chunks.append(self._chunk(seq, n))
             seqs.append(seq)
             budget -= n
@@ -201,22 +283,50 @@ class Scheduler:
         return StepPlan(seqs, chunks, preempted, n_prefill, len(decode))
 
     def on_step_done(self, plan: StepPlan) -> None:
-        """Every chunk's tokens now have K/V in the pool."""
+        """Every chunk's tokens now have K/V in the pool (and its snapshots are written):
+        publish newly full blocks and the snapshots in the prefix cache."""
+        bs = self.block_size
         for seq, chunk in zip(plan.seqs, plan.chunks, strict=True):
             seq.num_computed = chunk.start + len(chunk.token_ids)
+            seq.restore_from = -1  # the state was loaded before the chunk ran
+            if chunk.snapshots:
+                assert self.snapshots is not None
+                done = {s for _, s in chunk.snapshots}
+                for s in done:
+                    self.snapshots.commit(s)
+                seq.snap_points = [(p, s) for p, s in seq.snap_points if s not in done]
+            if self.prefix_caching:
+                full = seq.num_computed // bs
+                hashes = extend_chain_hashes(seq.block_hashes, seq.tokens, bs)
+                for i in range(seq.num_registered, full):
+                    self.alloc.register(seq.block_table[i], hashes[i])
+                seq.num_registered = max(seq.num_registered, full)
 
     def check(self) -> None:
-        """I1 conservation + I4 ownership: no block is owned twice, owned blocks are in use."""
+        """I1 conservation + I4 ownership: every reference to a block is one running sequence's
+        block-table entry; only cached (hashed) full blocks are shared, never within one table."""
         self.alloc.check()
-        owned: list[int] = [b for s in self.running for b in s.block_table]
-        assert len(owned) == len(set(owned)), "block owned by two sequences"
-        assert len(owned) == self.alloc.num_used, (
-            f"{self.alloc.num_used} blocks in use, {len(owned)} owned"
+        refs: dict[int, int] = {}
+        for s in self.running:
+            assert len(s.block_table) == len(set(s.block_table)), "block twice in one table"
+            for b in s.block_table:
+                refs[b] = refs.get(b, 0) + 1
+        for b, n in refs.items():
+            assert self.alloc.ref_count(b) == n, (
+                f"block {b}: ref {self.alloc.ref_count(b)}, {n} owners"
+            )
+            assert n == 1 or self.alloc.block_hash(b) is not None, f"unhashed block {b} shared"
+        assert len(refs) == self.alloc.num_used, (
+            f"{self.alloc.num_used} blocks in use, {len(refs)} owned"
         )
         for s in self.waiting:
             assert not s.block_table, "waiting seq holds blocks"
             assert s.num_computed == 0, "waiting seq has computed tokens"
             assert s.state_slot == -1, "waiting seq holds a state slot"
+            assert not s.snap_points, "waiting seq holds snapshot reservations"
+            assert s.restore_from == -1, "waiting seq has a snapshot to restore"
+        if self.snapshots is not None:
+            self.snapshots.check()
         if self.slots is not None:  # I4b: one slot per running seq, none shared, none leaked
             self.slots.check()
             held = [s.state_slot for s in self.running]
@@ -227,5 +337,9 @@ class Scheduler:
             )
         for s in self.running:
             assert len(s.block_table) >= blocks_for(s.num_computed, self.block_size)
+            for i in range(s.num_registered):  # I3: a published block holds its prefix
+                b = s.block_table[i]
+                h = self.alloc.block_hash(b)
+                assert h is None or h == s.block_hashes[i], f"block {b} cached under wrong hash"
             if self._prefilling(s):  # chunked prefill never allocates after admission
                 assert len(s.block_table) >= blocks_for(len(s.tokens), self.block_size)

@@ -70,6 +70,46 @@ def _run_all(
     return {i: [t for o in os_ for t in o.token_ids] for i, os_ in outs.items()}, engine
 
 
+TURN = 16  # golden tokens appended to make the follow-up prompt
+
+
+def _run_turns(budget: int, group: int = 6) -> tuple[dict[int, list[int]], ContinuousBatchEngine]:
+    """Prefix caching on real weights, like a conversation: per group of prompts, (1) the
+    prompt, then (2) and (3) a follow-up prompt = prompt + the first TURN golden tokens, whose
+    correct continuation is the rest of the golden output. (2) reuses (1)'s cached blocks
+    (including generated ones) and snapshots its branch point; (3) restores DeltaNet state from
+    a snapshot. Returns (3)'s tokens, prefixed with the TURN golden ones so they compare to HF."""
+    engine = ContinuousBatchEngine(
+        _model(torch.float32), _Tok(), max_model_len=512, max_num_seqs=16,  # type: ignore[arg-type]
+        max_num_batched_tokens=budget, kv_dtype=torch.float32, num_blocks=200,
+        num_state_slots=16, prefix_caching=True, num_prefix_snapshots=2 * group,
+    )  # fmt: skip
+    engine.debug_checks = True
+    got: dict[int, list[int]] = {}
+    for g in range(0, len(CASES), group):
+        cases = CASES[g : g + group]
+        for turn in range(3):
+            outs: dict[int, list[RequestOutput]] = {}
+            for c in cases:
+                n = len(c["greedy"]) or int(META["max_new_tokens"])
+                pre = list(c["greedy"][: min(TURN, n - 1)]) if turn else []
+                params = SamplingParams(temperature=0, max_tokens=n - len(pre), ignore_eos=True)
+                engine.add_request(
+                    Request(f"{turn}-{c['index']}", list(c["prompt_ids"]) + pre, params),
+                    lambda o, i=c["index"], d=outs: d.setdefault(i, []).append(o),
+                )
+            engine._drain_inbox(block=False)
+            while engine.scheduler.has_work:
+                engine.step(engine.scheduler.schedule())
+        for c in cases:
+            n = len(c["greedy"]) or int(META["max_new_tokens"])
+            got[c["index"]] = list(c["greedy"][: min(TURN, n - 1)]) + [
+                t for o in outs[c["index"]] for t in o.token_ids
+            ]
+    assert engine.allocator.num_free == 200
+    return got, engine
+
+
 def _divergences(got: dict[int, list[int]]) -> list[tuple[int, int, float | None]]:
     """(prompt, first differing step, HF top-1/top-2 margin there) for each mismatch."""
     out = []
@@ -110,6 +150,18 @@ def test_engine_fp32_reproduces_golden(
         assert engine.metrics.chunked_prefill_steps_total > 0, "no prompt was chunked"
     _check(f"fp32 {num_blocks} blocks/{num_slots} slots/budget {budget}", got,
            TOLS["paged_fp32"], engine)  # fmt: skip
+
+
+@pytest.mark.parametrize("budget", [1024, 37], ids=["whole-prompts", "chunked-prefill"])
+def test_engine_fp32_prefix_cache_reproduces_golden(budget: int) -> None:
+    """Follow-up turns reuse cached KV blocks and restore DeltaNet state snapshots (taken
+    mid-prefill) on real weights, and must still match HF."""
+    got, engine = _run_turns(budget)
+    sch = engine.scheduler
+    assert sch.num_hit_tokens > 0, "no follow-up turn hit the prefix cache"
+    assert sch.snapshots is not None
+    print(f"\nprefix cache: {sch.num_hit_tokens}/{sch.num_query_tokens} tokens hit")
+    _check(f"fp32 prefix cache, turn 3, budget {budget}", got, TOLS["paged_fp32"], engine)
 
 
 def test_engine_serving_precision_within_tie_budget() -> None:

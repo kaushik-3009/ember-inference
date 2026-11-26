@@ -109,3 +109,9 @@ class StateSlotPool:
         """Zero the given slots in every layer (a sequence is starting in them)."""
         self.recurrent[:, slots] = 0
         self.conv[:, slots] = 0
+
+    def copy_slots(self, src: torch.Tensor, dst: torch.Tensor) -> None:
+        """Copy whole slots (every layer) src[i] -> dst[i]: a prefix-cache hit loads a state
+        snapshot into the sequence's own slot (a copy, never an alias: invariant I4b)."""
+        self.recurrent[:, dst] = self.recurrent[:, src]
+        self.conv[:, dst] = self.conv[:, src]
