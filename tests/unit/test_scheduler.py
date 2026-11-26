@@ -1,6 +1,7 @@
 """Scheduler simulation without a model: invariants I1 (conservation), I4 (ownership), I4b
 (state-slot ownership, hybrid models), budget
-limits, FCFS admission, preemption by recompute, and liveness on random workloads."""
+limits, FCFS admission, preemption by recompute, chunked prefill (M5) and liveness on random
+workloads."""
 
 from __future__ import annotations
 
@@ -40,19 +41,27 @@ def _simulate(
         plan = sch.schedule()
         sch.check()
         assert len(sch.running) <= min(max_num_seqs, num_slots or max_num_seqs)
-        assert plan.num_prefill_tokens + plan.num_decode_tokens <= budget
+        # decode rows always run; prefill chunks only fill what the budget leaves
+        assert plan.num_prefill_tokens <= max(0, budget - plan.num_decode_tokens)
+        assert plan.num_prefill_tokens == sum(len(c.token_ids) for c in plan.chunks) - (
+            plan.num_decode_tokens
+        )
         assert len(plan.seqs) == len({id(s) for s in plan.seqs})
         for ss, ch in zip(plan.seqs, plan.chunks, strict=True):
             assert ss in sch.running
             assert ch.state_slot == ss.state_slot
             assert (ss.state_slot >= 0) == (slots is not None)
             assert ch.start == ss.num_computed  # resume exactly where the cache ends (I5)
-            assert ch.start + len(ch.token_ids) == len(ss.tokens)  # ...and compute everything
+            end = ch.start + len(ch.token_ids)
+            assert end <= len(ss.tokens)
+            assert ch.need_logits == (end == len(ss.tokens))  # sample only after the last chunk
             assert len(ss.block_table) >= blocks_for(len(ss.tokens), BS)
             if ch.start == 0 and ss.seq_id not in first_admission:
                 first_admission.append(ss.seq_id)
         sch.on_step_done(plan)
-        for ss in plan.seqs:
+        for ss, ch in zip(plan.seqs, plan.chunks, strict=True):
+            if not ch.need_logits:
+                continue  # mid-prompt chunk: nothing sampled
             ss.tokens.append(len(ss.tokens))  # deterministic "sampled" token
             if len(ss.tokens) >= target[ss.seq_id]:
                 sch.finish(ss)
@@ -82,11 +91,16 @@ def _expected(i: int, plen: int, mx: int) -> list[int]:
     num_blocks=st.integers(blocks_for(MAX_LEN, BS) + 1, 40),
     max_num_seqs=st.integers(1, 6),
     num_slots=st.one_of(st.none(), st.integers(1, 6)),
+    budget=st.one_of(st.just(64), st.integers(1, 48)),  # small budgets force chunked prefill
 )
 def test_random_workloads_finish_with_correct_tokens(
-    reqs: list[tuple[int, int, int]], num_blocks: int, max_num_seqs: int, num_slots: int | None
+    reqs: list[tuple[int, int, int]],
+    num_blocks: int,
+    max_num_seqs: int,
+    num_slots: int | None,
+    budget: int,
 ) -> None:
-    _, out, first = _simulate(reqs, num_blocks, max_num_seqs, num_slots=num_slots)
+    _, out, first = _simulate(reqs, num_blocks, max_num_seqs, budget, num_slots)
     for i, (_, plen, mx) in enumerate(reqs):
         assert out[f"r{i}"] == _expected(i, plen, mx)
     # FCFS: first admissions happen in arrival order (ties broken by submission order).
@@ -121,6 +135,38 @@ def test_preemption_is_lifo() -> None:
     assert b.num_computed == 0
     assert not b.block_table
     assert a in sch.running
+
+
+def test_long_prompt_is_chunked_and_decodes_keep_running() -> None:
+    # budget 8: a 20-token prompt takes 3 steps of 7 + 7 + 6 (the decode row of "a" goes first).
+    sch = Scheduler(BlockAllocator(40), BS, 4, 8, MAX_LEN)
+    a = SchedSeq("a", [1, 2, 3])
+    sch.add(a)
+    plan = sch.schedule()
+    sch.on_step_done(plan)
+    a.tokens.append(0)
+    b = SchedSeq("b", list(range(20)))
+    sch.add(b)
+    sizes = []
+    while b.num_computed < len(b.tokens):
+        plan = sch.schedule()
+        assert plan.seqs[0] is a  # decode never waits
+        assert len(plan.chunks[0].token_ids) == 1
+        ch = plan.chunks[1]
+        assert ch.start == b.num_computed
+        sizes.append(len(ch.token_ids))
+        assert len(b.block_table) == blocks_for(20, BS)  # all blocks at admission
+        sch.on_step_done(plan)
+        a.tokens.append(0)
+        sch.check()
+    assert sizes == [7, 7, 6]
+    assert [c.need_logits for c in plan.chunks] == [True, True]
+
+
+def test_budget_below_model_len_is_allowed() -> None:
+    Scheduler(BlockAllocator(40), BS, 4, 1, MAX_LEN)
+    with pytest.raises(ValueError, match=">= 1"):
+        Scheduler(BlockAllocator(40), BS, 4, 0, MAX_LEN)
 
 
 def test_pool_too_small_for_one_sequence_is_rejected() -> None:

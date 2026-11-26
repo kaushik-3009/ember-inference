@@ -55,6 +55,7 @@ class EngineMetrics:
         self.prefix_cache_hit_rate = 0.0  # placeholder until M5 (always 0 here)
         self.num_preemptions = 0  # cumulative (M3 recompute preemptions)
         self.graph_steps_total = 0  # M4: decode steps replayed from a CUDA graph
+        self.chunked_prefill_steps_total = 0  # M5: steps with a mid-prompt chunk (no logits)
         self.healthy = True
 
     def finished(self, reason: str) -> None:
@@ -74,6 +75,7 @@ class EngineMetrics:
                 ("ember_generation_tokens_total", "counter", "Tokens generated", self.generation_tokens_total),
                 ("ember_num_preemptions_total", "counter", "Sequences preempted (KV pool full)", self.num_preemptions),
                 ("ember_cuda_graph_steps_total", "counter", "Decode steps replayed from a CUDA graph", self.graph_steps_total),
+                ("ember_chunked_prefill_steps_total", "counter", "Steps that ran a mid-prompt prefill chunk", self.chunked_prefill_steps_total),
                 ("ember_healthy", "gauge", "1 if the engine loop is healthy", int(self.healthy)),
             ):  # fmt: skip
                 lines += [f"# HELP {name} {help_}", f"# TYPE {name} {kind}", f"{name} {value}"]

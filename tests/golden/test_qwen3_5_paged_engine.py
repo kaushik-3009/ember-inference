@@ -43,10 +43,11 @@ def _run_all(
     num_blocks: int,
     num_slots: int,
     max_model_len: int = 512,
+    budget: int = 1024,
 ) -> tuple[dict[int, list[int]], ContinuousBatchEngine]:
     engine = ContinuousBatchEngine(
         _model(weight_dtype), _Tok(), max_model_len=max_model_len, max_num_seqs=16,  # type: ignore[arg-type]
-        max_num_batched_tokens=1024, kv_dtype=kv_dtype, num_blocks=num_blocks,
+        max_num_batched_tokens=budget, kv_dtype=kv_dtype, num_blocks=num_blocks,
         num_state_slots=num_slots,
     )  # fmt: skip
     engine.debug_checks = True  # I1, I4 and I4b after every step
@@ -95,15 +96,20 @@ def _check(name: str, got: dict[int, list[int]], tol: dict[str, Any], engine: An
 
 
 @pytest.mark.parametrize(
-    ("num_blocks", "num_slots", "max_len"),
-    [(200, 16, 512), (8, 4, 96)],
-    ids=["roomy", "tight-pool"],
-)
-def test_engine_fp32_reproduces_golden(num_blocks: int, num_slots: int, max_len: int) -> None:
-    got, engine = _run_all(torch.float32, torch.float32, num_blocks, num_slots, max_len)
+    ("num_blocks", "num_slots", "max_len", "budget"),
+    [(200, 16, 512, 1024), (8, 4, 96, 1024), (200, 16, 512, 37)],
+    ids=["roomy", "tight-pool", "chunked-prefill"],
+)  # budget 37: prompts split into odd-sized chunks next to decode rows (M5)
+def test_engine_fp32_reproduces_golden(
+    num_blocks: int, num_slots: int, max_len: int, budget: int
+) -> None:
+    got, engine = _run_all(torch.float32, torch.float32, num_blocks, num_slots, max_len, budget)
     if num_blocks == 8:
         assert engine.scheduler.num_preemptions > 0, "tight pool did not preempt"
-    _check(f"fp32 {num_blocks} blocks/{num_slots} slots", got, TOLS["paged_fp32"], engine)
+    if budget < max_len:
+        assert engine.metrics.chunked_prefill_steps_total > 0, "no prompt was chunked"
+    _check(f"fp32 {num_blocks} blocks/{num_slots} slots/budget {budget}", got,
+           TOLS["paged_fp32"], engine)  # fmt: skip
 
 
 def test_engine_serving_precision_within_tie_budget() -> None:

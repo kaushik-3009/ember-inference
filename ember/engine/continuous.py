@@ -184,6 +184,13 @@ class ContinuousBatchEngine(EngineBase):
         slot = (lambda r: r) if hybrid else (lambda r: -1)
         steps = [
             [SeqChunk([0] * plen, 0, table, state_slot=slot(0))],
+            # chunked prefill (M5): the last chunk of a max-length prompt attends to everything
+            # before it, a larger score matrix than any whole prompt of `plen` tokens.
+            *(
+                [[SeqChunk([0] * plen, self.max_model_len - plen, table, state_slot=slot(0))]]
+                if plen < self.max_model_len
+                else []
+            ),
             [
                 SeqChunk([0], self.max_model_len - 1, table, state_slot=slot(r))
                 for r in range(self.max_num_seqs)
@@ -318,6 +325,8 @@ class ContinuousBatchEngine(EngineBase):
             )  # fmt: skip
             logits = self.model.forward_paged(inp, self.kv, self.states)
         self.scheduler.on_step_done(plan)
+        if not all(ch.need_logits for ch in plan.chunks):
+            self.metrics.chunked_prefill_steps_total += 1
         sampled = [ss for ss, ch in zip(plan.seqs, plan.chunks, strict=True) if ch.need_logits]
         seqs: list[Seq] = [ss.payload for ss in sampled]
         next_tensor = sample(logits, [s.sampler for s in seqs], [s.tokens for s in seqs])

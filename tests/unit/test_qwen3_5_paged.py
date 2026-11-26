@@ -109,16 +109,16 @@ def test_step_rejects_shared_or_missing_slots() -> None:
 
 
 @pytest.mark.parametrize(
-    ("num_blocks", "num_slots"),
-    [(200, None), (24, None), (200, 2)],
-    ids=["roomy", "tight-kv-preempts", "two-slots"],
-)
+    ("num_blocks", "num_slots", "budget"),
+    [(200, None, 128), (24, None, 128), (200, 2, 128), (200, None, 7), (24, None, 7)],
+    ids=["roomy", "tight-kv-preempts", "two-slots", "chunked", "chunked-preempts"],
+)  # budget 7: chunked prefill carries conv + DeltaNet state across chunks (M5)
 def test_continuous_engine_matches_single_sequence(
-    ours: Qwen35Model, num_blocks: int, num_slots: int | None
+    ours: Qwen35Model, num_blocks: int, num_slots: int | None, budget: int
 ) -> None:
     work = _workload(10)
     engine = ContinuousBatchEngine(
-        ours, _Tok(), max_model_len=64, max_num_seqs=6, max_num_batched_tokens=128,  # type: ignore[arg-type]
+        ours, _Tok(), max_model_len=64, max_num_seqs=6, max_num_batched_tokens=budget,  # type: ignore[arg-type]
         block_size=BS, num_blocks=num_blocks, num_state_slots=num_slots,
     )  # fmt: skip
     got = _drive(engine, work)
@@ -126,6 +126,8 @@ def test_continuous_engine_matches_single_sequence(
     assert engine.slots.num_free == engine.slots.num_slots  # every slot came back
     if num_blocks == 24:
         assert engine.scheduler.num_preemptions > 0, "workload did not exercise preemption"
+    if budget < 64:
+        assert engine.metrics.chunked_prefill_steps_total > 0, "no prompt was chunked"
     if num_slots == 2:
         assert engine.scheduler.max_num_seqs == 2
     for i, (_, prompt, mx) in enumerate(work):

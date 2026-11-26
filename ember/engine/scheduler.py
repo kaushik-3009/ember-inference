@@ -1,14 +1,25 @@
 """Continuous-batching scheduler over a paged KV pool (ADR-0009). Pure Python, no model.
 
-Each step:
-  1. Every running sequence gets one decode token. If its last block is full it needs a new
-     block; when the pool is empty the most recently admitted running sequence is preempted
-     (LIFO): its blocks are freed and it goes back to the *front* of the waiting queue keeping
-     its generated tokens, to be re-prefilled later (preemption by recompute).
-  2. Waiting sequences are admitted strictly FCFS while the step's token budget, the running-seq
-     cap and the free blocks (keeping a watermark of free blocks for running seqs to grow into)
-     allow. No admission in a step that preempted (that would just thrash).
-  3. The step is one ragged batch: decode tokens and full (re-)prefills together.
+Each step (token budget `max_num_batched_tokens`):
+  1. Every *decoding* running sequence (all tokens but the last sampled one computed) gets one
+     decode token. If its last block is full it needs a new block; when the pool is empty the
+     most recently admitted running sequence is preempted (LIFO): its blocks are freed and it
+     goes back to the *front* of the waiting queue keeping its generated tokens, to be
+     re-prefilled later (preemption by recompute).
+  2. Running sequences still *prefilling* (chunked prefill, M5) get their next chunk, in
+     admission order, as far as the remaining budget allows.
+  3. Waiting sequences are admitted strictly FCFS while the budget (at least one token), the
+     running-seq cap and the free blocks (blocks for the whole sequence, keeping a watermark of
+     free blocks for running seqs to grow into) allow. A prompt longer than the remaining
+     budget is admitted with a first chunk and finishes over later steps. No admission in a
+     step that preempted (that would just thrash).
+  4. The step is one ragged batch: decode tokens and prefill chunks together. Only a chunk that
+     ends the sequence's known tokens asks for logits (`need_logits`); mid-prompt chunks only
+     fill the KV cache (and the DeltaNet state).
+
+Blocks for a whole sequence are allocated at admission, so later chunks never need blocks and
+chunking never causes preemption. With a budget >= every prompt, this is exactly the M3
+scheduler (whole prompts in one step).
 
 Hybrid models (Qwen3.5, ADR-0010) also need one fixed-size DeltaNet state slot per running
 sequence. With a `SlotAllocator`, admission needs a free slot as well as free blocks, the
@@ -65,8 +76,8 @@ class Scheduler:
         watermark_blocks: int = 1,
         slots: SlotAllocator | None = None,
     ) -> None:
-        if max_num_batched_tokens < max_model_len:
-            raise ValueError("max_num_batched_tokens must be >= max_model_len (no chunked prefill)")
+        if max_num_batched_tokens < 1:
+            raise ValueError("max_num_batched_tokens must be >= 1")
         if blocks_for(max_model_len, block_size) + watermark_blocks > allocator.num_blocks:
             raise ValueError(
                 f"KV pool of {allocator.num_blocks} blocks cannot hold one max_model_len sequence"
@@ -116,14 +127,27 @@ class Scheduler:
         self.waiting.appendleft(victim)
         return victim
 
+    def _prefilling(self, seq: SchedSeq) -> bool:
+        return seq.num_computed < len(seq.tokens) - 1
+
+    def _chunk(self, seq: SchedSeq, n: int) -> SeqChunk:
+        start = seq.num_computed
+        return SeqChunk(
+            seq.tokens[start : start + n], start, seq.block_table,
+            need_logits=start + n == len(seq.tokens), state_slot=seq.state_slot,
+        )  # fmt: skip
+
     def schedule(self) -> StepPlan:
         bs = self.block_size
         preempted: list[SchedSeq] = []
 
-        # 1. one decode token per running sequence; grow block tables, preempting LIFO.
+        # 1. one decode token per decoding sequence; grow block tables, preempting LIFO.
         i = 0
         while i < len(self.running):
             seq = self.running[i]
+            if self._prefilling(seq):  # blocks were allocated for all of it at admission
+                i += 1
+                continue
             need = blocks_for(seq.num_computed + 1, bs) - len(seq.block_table)
             while need > 0 and self.alloc.num_free < need:
                 victim = self._preempt_last()
@@ -135,18 +159,30 @@ class Scheduler:
             if need > 0:
                 seq.block_table += self.alloc.allocate_many(need)
             i += 1
-        decode = list(self.running)
+        decode = [s for s in self.running if not self._prefilling(s)]
+        chunks = [self._chunk(s, 1) for s in decode]
+        seqs = list(decode)
         budget = self.max_num_batched_tokens - len(decode)
+        n_prefill = 0
 
-        # 2. admit FCFS (whole remaining sequence: prompt, or prompt + generated on recompute).
-        admitted: list[SchedSeq] = []
-        while self.waiting and not preempted:
+        # 2. continue chunked prefills, oldest first.
+        for seq in self.running:
+            if budget <= 0:
+                break
+            if self._prefilling(seq):
+                n = min(len(seq.tokens) - seq.num_computed, budget)
+                chunks.append(self._chunk(seq, n))
+                seqs.append(seq)
+                budget -= n
+                n_prefill += n
+
+        # 3. admit FCFS (whole remaining sequence: prompt, or prompt + generated on recompute),
+        # its first chunk as large as the budget allows.
+        while self.waiting and not preempted and budget > 0:
             seq = self.waiting[0]
-            n = len(seq.tokens)
-            need = blocks_for(n, bs)
+            need = blocks_for(len(seq.tokens), bs)
             if (
                 len(self.running) >= self.max_num_seqs
-                or n > budget
                 or self.alloc.num_free - need < self.watermark
                 or (self.slots is not None and self.slots.num_free == 0)
             ):
@@ -156,16 +192,13 @@ class Scheduler:
             if self.slots is not None:
                 seq.state_slot = self.slots.allocate()
             self.running.append(seq)
-            admitted.append(seq)
+            n = min(len(seq.tokens), budget)
+            chunks.append(self._chunk(seq, n))
+            seqs.append(seq)
             budget -= n
+            n_prefill += n
 
-        chunks = [
-            SeqChunk([s.tokens[s.num_computed]], s.num_computed, s.block_table,
-                     state_slot=s.state_slot)
-            for s in decode
-        ] + [SeqChunk(s.tokens, 0, s.block_table, state_slot=s.state_slot) for s in admitted]  # fmt: skip
-        n_prefill = sum(len(s.tokens) for s in admitted)
-        return StepPlan(decode + admitted, chunks, preempted, n_prefill, len(decode))
+        return StepPlan(seqs, chunks, preempted, n_prefill, len(decode))
 
     def on_step_done(self, plan: StepPlan) -> None:
         """Every chunk's tokens now have K/V in the pool."""
@@ -194,3 +227,5 @@ class Scheduler:
             )
         for s in self.running:
             assert len(s.block_table) >= blocks_for(s.num_computed, self.block_size)
+            if self._prefilling(s):  # chunked prefill never allocates after admission
+                assert len(s.block_table) >= blocks_for(len(s.tokens), self.block_size)

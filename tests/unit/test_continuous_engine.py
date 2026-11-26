@@ -72,11 +72,17 @@ def _drive(
     return result
 
 
-@pytest.mark.parametrize("num_blocks", [200, 24])  # roomy pool, and one that forces preemption
-def test_continuous_batching_matches_single_sequence(ours: Qwen3Model, num_blocks: int) -> None:
+@pytest.mark.parametrize(
+    ("num_blocks", "budget"),
+    [(200, 128), (24, 128), (200, 7), (24, 7)],
+    ids=["roomy", "tight-kv-preempts", "chunked", "chunked-preempts"],
+)  # budget 7 < most prompts: chunked prefill (M5), including 1-token mid-prompt chunks
+def test_continuous_batching_matches_single_sequence(
+    ours: Qwen3Model, num_blocks: int, budget: int
+) -> None:
     work = _workload(10)
     engine = ContinuousBatchEngine(
-        ours, _Tok(), max_model_len=64, max_num_seqs=6, max_num_batched_tokens=128,  # type: ignore[arg-type]
+        ours, _Tok(), max_model_len=64, max_num_seqs=6, max_num_batched_tokens=budget,  # type: ignore[arg-type]
         block_size=4, num_blocks=num_blocks,
     )  # fmt: skip
     got = _drive(engine, work)
