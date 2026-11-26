@@ -14,6 +14,7 @@ import uvicorn
 
 from ember.engine.base import EngineBase
 from ember.engine.continuous import ContinuousBatchEngine
+from ember.engine.policy import POLICIES
 from ember.engine.static import StaticBatchEngine
 from ember.model.qwen3 import Qwen3Model
 from ember.model.qwen3_5 import Qwen35Model
@@ -44,6 +45,11 @@ def main() -> None:
         help="storage of the big matrices; compute is always fp32 (W16A32 for float16)",
     )  # fmt: skip
     ap.add_argument("--num-blocks", type=int, default=None, help="default: fill free VRAM")
+    ap.add_argument(
+        "--scheduling-policy", choices=list(POLICIES), default="fair",
+        help="admission order: fair (default; per tenant = the request's `user` field, same "
+        "as fcfs with one tenant), fcfs, or spf (shortest prompt first + aging)",
+    )  # fmt: skip
     ap.add_argument(
         "--prefix-caching", "--enable-prefix-caching", dest="prefix_caching", default=True,
         action=argparse.BooleanOptionalAction,
@@ -95,7 +101,7 @@ def main() -> None:
             kv_dtype=KV_DTYPES[args.kv_dtype], num_blocks=args.num_blocks,
             num_state_slots=args.num_state_slots, attention=args.attention,
             prefix_caching=args.prefix_caching,
-            num_prefix_snapshots=args.num_prefix_snapshots,
+            num_prefix_snapshots=args.num_prefix_snapshots, policy=args.scheduling_policy,
             cuda_graphs={"auto": None, "on": True, "off": False}[args.cuda_graphs],
         )  # fmt: skip
     engine.start()

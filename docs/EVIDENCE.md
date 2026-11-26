@@ -1398,6 +1398,54 @@ Common to E-1 through E-4:
   has 1–2 live conversations, the offline case 8; nothing in between.
 - Status: MEASURED.
 
+### E-25: Admission policies on a two-tenant backlog: the light tenant's TTFT p99 13.7 s → 1.4 s with `fair` (no throughput cost) or `spf` (−2%); no effect without a backlog
+- Date: 2026-11-26. Qwen3.5-0.8B, serving defaults (prefix caching on, no chunking), code at
+  `b9eeac5` plus the uncommitted M5c policy changes (ADR-0013). New workload `mixed`
+  (`bench/loadgen.py`): two tenants sent as the OpenAI `user` field. "heavy": 39 of 48
+  requests, 400–500-word documents to summarize (478 prompt tokens mean), 64 output tokens.
+  "light": 9 of 48, 20–60-word questions (52 tokens), 32 output tokens. Order random.
+- Command: `EMBER_MODEL=qwen3.5-0.8b NUM_REQUESTS=48 WORKLOADS=mixed scripts/bench_repeat.sh pol 2
+  inf 1 -- "--scheduling-policy fcfs" -- "--scheduling-policy spf" -- "--scheduling-policy
+  fair"`. Raw: `bench/results/*_pol-*`. Two repeats, both shown (rep1 / rep2); 576/576 OK.
+
+  | Offline (all 48 at t=0) | fcfs | spf | fair |
+  |---|---|---|---|
+  | **light TTFT p99 ms** | 13,620 / 13,757 | **1,294 / 1,350** | **1,358 / 1,360** |
+  | light TTFT p50 ms | 4,362 / 4,859 | 758 / 1,303 | 1,337 / 1,339 |
+  | heavy TTFT p50 ms | 6,113 / 6,044 | 6,047 / 6,054 | 6,056 / 6,670 |
+  | heavy TTFT p99 ms | 14,136 / 14,105 | 14,565 / 14,571 | 14,132 / 14,175 |
+  | output tok/s | 174.4 / 174.5 | 170.7 / 170.7 | 174.6 / 173.8 |
+  | TPOT p50 ms | 138.7 / 130.8 | 154.3 / 153.6 | 139.7 / 140.2 |
+  | preemptions | 1 / 1 | 2 / 2 | 1 / 1 |
+  | **1 req/s** (peak 10–11 running) | | | |
+  | light TTFT p50 / p99 ms | 116 / 460, 94 / 468 | 110 / 461, 96 / 466 | 91 / 463, 113 / 465 |
+  | heavy TTFT p99 ms | 838 / 842 | 842 / 833 | 836 / 844 |
+  | output tok/s | 61.7 / 61.8 | 61.7 / 61.8 | 61.7 / 61.7 |
+
+- **Reading.**
+  - **FCFS: head-of-line blocking.** Each step's token budget (1,024) holds about two document
+    prefills, so draining 48 requests takes ~14 s, and a light request waits for every heavy
+    request ahead of it in arrival order: its p99 equals the heavy tenant's.
+  - **fair: two steps.** In the first step both counters are 0, so it admits by arrival. After
+    it the heavy tenant's counter is ~1,000 tokens ahead, so every light request is admitted
+    in the second step: p50 ≈ p99 ≈ 1.35 s, the time of two prefill steps.
+  - **spf: one step, if it fits.** The 9 short prompts (468 tokens) all go into the first step;
+    rep1's p50 of 758 ms is that step. Its throughput is 2% lower, consistently in both
+    repeats, with a higher TPOT p50; the likely cause is that it front-loads the short
+    requests and leaves a tail of long ones decoding in smaller batches (not traced).
+  - **The heavy tenant pays almost nothing.** Its p50 and p99 are within noise for `fair`
+    (rep2's 6.67 s p50 is one outlier), and +3% p99 for `spf`: the light requests are 9% of
+    the requests and ~2% of the prompt tokens.
+  - **Without a backlog policies don't matter.** At 1 req/s requests are admitted when they
+    arrive; all three are equal within repeat noise. Light requests' p99 (~460 ms) is waiting
+    for a step that is running a heavy prefill, which only chunked prefill (E-22) shortens.
+  - **Decision:** `fair` is the server default (ADR-0013 §4): identical to FCFS for one tenant
+    (property test), 10× better p99 for a light tenant behind a heavy one, no measured cost.
+- **Gate:** 7/7 PASS (unit 127, integration 18, kernels 167, golden 125; 437 tests).
+- Limitations: one shape (two tenants, 1 : 4 requests, short vs long); 2 repeats; arrivals at
+  t=0 or 1 req/s, nothing in between; preemption by recompute only (swap pending).
+- Status: MEASURED.
+
 ## Pending runs
 
 | Claim | Needs | Command | Status |
@@ -1417,3 +1465,4 @@ Common to E-1 through E-4:
 | Explain E-22's chat anomalies (budget 512 offline throughput/TTFT spread; budget 256 chat @0.5 ITL p99 75 vs 34 ms) | per-step trace | `EMBER_STEP_TRACE=... scripts/bench_serving.sh` with `--max-num-batched-tokens 512/256` | PENDING |
 | Multi-turn chat workload for prefix caching (next turn = history + new message) | loadgen workload | `WORKLOADS=multiturn scripts/bench_repeat.sh` on/off | DONE → E-24 |
 | Host-memory tier for DeltaNet state snapshots (many conversations live; E-24 offline got 6–12% reuse) | implementation | M5/M6 | PENDING |
+| Swap vs recompute preemption (M5 exit; KV + DeltaNet state to pinned host memory), with an A/B on a preempting workload | implementation | M5/M6, together with the host-memory snapshot tier (same buffer and copy path) | PENDING |

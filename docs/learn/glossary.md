@@ -182,3 +182,16 @@ matters a lot (chapter 01).
 **Token budget (`max_num_batched_tokens`).** The most tokens one engine step may process. Decode rows always run; prefill pieces fill what is left.
 
 **ITL (inter-token latency).** The gap between two consecutive streamed tokens of one reply. Its p99 shows the worst stalls a user sees, for example while another request's prompt is processed.
+
+**Admission policy.** The rule that picks which waiting request starts next when the server is
+behind (M5c): FCFS (arrival order), shortest prompt first, or tenant-fair. It never reorders
+requests that are already running.
+
+**Aging.** Raising a waiting request's priority the longer it waits, so a rule that prefers some
+requests (e.g. short prompts) can't make others wait forever (starvation).
+
+**Tenant.** A client of a shared server, e.g. one customer or one app. Ember takes it from the
+OpenAI `user` field.
+
+**Virtual token counter.** Fair scheduling bookkeeping: a per-tenant count of the tokens the
+server has processed for it. The next request comes from the tenant with the smallest count.

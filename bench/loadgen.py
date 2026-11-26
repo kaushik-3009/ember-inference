@@ -179,6 +179,7 @@ WORDS = [
 class Spec:
     prompt: str
     max_tokens: int
+    tenant: str | None = None  # sent as the OpenAI `user` field (Ember: the tenant id)
 
 
 @dataclass
@@ -195,6 +196,7 @@ class Result:
     error: str | None = None
     text: str = ""  # the reply (multiturn sends it back in the next turn); not written out
     turn: int = 0  # multiturn: 0-based turn within its conversation
+    tenant: str | None = None  # mixed: which tenant sent it
 
 
 TURNS = 4  # multiturn: turns per conversation
@@ -234,6 +236,15 @@ def make_workload(name: str, n: int, seed: int) -> list[Spec]:
                 )
             )
             continue
+        if name == "mixed":
+            # Two tenants sharing one server: "heavy" (3 of 4 requests) sends long documents,
+            # "light" sends short questions. Scheduling policies (M5c) decide who waits.
+            if rng.random() < 0.25:
+                specs.append(Spec(f"Answer briefly: {text(rng.randint(20, 60))}", 32, "light"))
+            else:
+                doc = text(rng.randint(400, 500))
+                specs.append(Spec(f"Summarize the following document.\n\n{doc}", 64, "heavy"))
+            continue
         if name == "chat":
             p = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 512))
             o = int(min(max(rng.lognormvariate(math.log(128), 0.6), 16), 256))
@@ -265,8 +276,10 @@ async def one(
         # Identical prompts on every engine: Qwen3's template with thinking disabled.
         "chat_template_kwargs": {"enable_thinking": False},
     }
+    if spec.tenant is not None:
+        body["user"] = spec.tenant
     t0 = time.perf_counter()
-    res = Result(ok=False, status=0)
+    res = Result(ok=False, status=0, tenant=spec.tenant)
     last = None
     try:
         async with client.stream("POST", f"{url}/v1/chat/completions", json=body) as r:
@@ -406,6 +419,12 @@ def summarize(results: list[Result], wall: float) -> dict[str, Any]:
             if any(r.turn for r in results)
             else {}
         ),
+        # mixed: first-token latency per tenant
+        **{
+            f"ttft_ms_p{q}_tenant_{t}": ms(pct([r.ttft for r in ok if r.tenant == t and r.ttft], q))
+            for t in sorted({r.tenant for r in results if r.tenant})
+            for q in (50, 99)
+        },
     }
 
 
@@ -413,7 +432,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--model", default="qwen3-0.6b")
-    ap.add_argument("--workload", default="chat", choices=["chat", "long", "shared", "multiturn"])
+    ap.add_argument(
+        "--workload", default="chat", choices=["chat", "long", "shared", "multiturn", "mixed"]
+    )
     ap.add_argument("--num-requests", type=int, default=64)
     ap.add_argument(
         "--rate", type=float, default=float("inf"), help="req/s (Poisson); inf = all at t=0"
@@ -454,6 +475,7 @@ def main() -> None:
     )  # fmt: skip
     keys = ("succeeded", "failed", "http_429", "output_tok_s", "ttft_ms_p50", "ttft_ms_p99",
             "itl_ms_p50", "itl_ms_p99", "tpot_ms_p50", "tpot_ms_p99")  # fmt: skip
+    keys += tuple(k for k in summary if "_tenant_" in k)
     keys += tuple(k for k in ("ttft_ms_p50_turn1", "ttft_ms_p50_later", "ttft_ms_p99_later",
                               "prompt_tokens_mean_later") if summary.get(k) is not None)  # fmt: skip
     print(args.label, args.workload, f"rate={args.rate}",

@@ -8,9 +8,10 @@ Each step (token budget `max_num_batched_tokens`):
      re-prefilled later (preemption by recompute).
   2. Running sequences still *prefilling* (chunked prefill, M5) get their next chunk, in
      admission order, as far as the remaining budget allows.
-  3. Waiting sequences are admitted strictly FCFS while the budget (at least one token), the
-     running-seq cap and the free blocks (blocks for the whole sequence, keeping a watermark of
-     free blocks for running seqs to grow into) allow. A prompt longer than the remaining
+  3. Waiting sequences are admitted in policy order (FCFS by default; shortest-prompt-first
+     or tenant-fair, M5c, ember/engine/policy.py; preempted sequences always first) while the
+     budget (at least one token), the running-seq cap and the free blocks (blocks for the
+     whole sequence, keeping a watermark of free blocks for running seqs to grow into) allow. A prompt longer than the remaining
      budget is admitted with a first chunk and finishes over later steps. No admission in a
      step that preempted (that would just thrash).
   4. The step is one ragged batch: decode tokens and prefill chunks together. Only a chunk that
@@ -44,10 +45,13 @@ slot ids. The engine appends sampled tokens to `seq.tokens` and calls `on_step_d
 
 from __future__ import annotations
 
+import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ember.engine.policy import Policy, make_policy
 from ember.kv.allocator import BlockAllocator
 from ember.kv.paged import SeqChunk
 from ember.kv.prefix import SnapshotCache, extend_chain_hashes
@@ -69,6 +73,9 @@ class SchedSeq:
     restore_from: int = -1  # snapshot slot to load the DeltaNet state from before computing
     snap_points: list[tuple[int, int]] = field(default_factory=list)  # (position, snapshot slot)
     num_cached_tokens: int = 0  # tokens served from the prefix cache at the last admission
+    # admission policies (M5c)
+    tenant: str = "default"
+    arrival: float = 0.0  # scheduler clock at `add`
 
 
 @dataclass
@@ -96,6 +103,8 @@ class Scheduler:
         slots: SlotAllocator | None = None,
         prefix_caching: bool = False,
         snapshots: SnapshotCache | None = None,
+        policy: str | Policy = "fcfs",
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if max_num_batched_tokens < 1:
             raise ValueError("max_num_batched_tokens must be >= 1")
@@ -121,6 +130,8 @@ class Scheduler:
         self.snapshots = snapshots if self.prefix_caching and slots is not None else None
         self.num_query_tokens = 0  # tokens looked up at admission (prefix caching on)
         self.num_hit_tokens = 0  # of which served from the cache
+        self.policy: Policy = make_policy(policy) if isinstance(policy, str) else policy
+        self.clock = clock
 
     @property
     def has_work(self) -> bool:
@@ -129,7 +140,16 @@ class Scheduler:
     def add(self, seq: SchedSeq) -> None:
         if len(seq.tokens) >= self.max_model_len:
             raise ValueError("prompt does not leave room for one generated token")
+        seq.arrival = self.clock()
+        self.policy.on_add(seq, [*self.running, *self.waiting])
         self.waiting.append(seq)
+
+    def _next_waiting(self) -> SchedSeq:
+        """Preempted sequences first (most recently preempted at the front), else the policy's
+        choice among new ones."""
+        if self.waiting[0].num_preemptions > 0:
+            return self.waiting[0]
+        return self.policy.pick(self.waiting, self.clock())
 
     def remove_waiting(self, seq: SchedSeq) -> None:
         self.waiting.remove(seq)
@@ -245,11 +265,11 @@ class Scheduler:
                 budget -= n
                 n_prefill += n
 
-        # 3. admit FCFS (whole remaining sequence: prompt, or prompt + generated on recompute),
+        # 3. admit in policy order (whole remaining sequence: prompt, or prompt + generated on recompute),
         # its first chunk as large as the budget allows. With prefix caching it starts after its
         # cached prefix, reusing those blocks.
         while self.waiting and not preempted and budget > 0:
-            seq = self.waiting[0]
+            seq = self._next_waiting()
             hit, matched = self._prefix_hit(seq) if self.prefix_caching else ([], 0)
             # reusing an evictable cached block takes it out of the allocatable pool
             reuse = sum(self.alloc.is_evictable(b) for b in hit)
@@ -259,8 +279,8 @@ class Scheduler:
                 or self.alloc.num_free - reuse - need < self.watermark
                 or (self.slots is not None and self.slots.num_free == 0)
             ):
-                break  # FCFS: never skip the head of the queue
-            self.waiting.popleft()
+                break  # never skip the chosen sequence (no starvation of big requests)
+            self.waiting.remove(seq)
             for b in hit:  # before allocating, so the allocation cannot evict them
                 self.alloc.acquire(b)
             seq.block_table = hit + self.alloc.allocate_many(need)
@@ -291,6 +311,7 @@ class Scheduler:
         bs = self.block_size
         for seq, chunk in zip(plan.seqs, plan.chunks, strict=True):
             seq.num_computed = chunk.start + len(chunk.token_ids)
+            self.policy.on_served(seq, len(chunk.token_ids))
             seq.restore_from = -1  # the state was loaded before the chunk ran
             if chunk.snapshots:
                 assert self.snapshots is not None

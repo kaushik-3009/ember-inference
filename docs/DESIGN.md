@@ -409,7 +409,10 @@ Each check is run separately (`pytest tests/unit`, `pytest tests/golden`, `ruff`
   2026-11-26 (E-23, ADR-0012, `3e525cd`): chain-hashed KV blocks + DeltaNet state snapshots at
   branch points and prompt ends (proven/speculative eviction, 2 slots); shared 450-token context:
   throughput 2.8x, TTFT p99 8.4 → 1.1 s; chat unchanged; on by default. Golden 50/50 exact on
-  follow-up turns. Next: scheduling policies, swap vs recompute.
+  follow-up turns. (c) admission policies done 2026-11-26 (E-25, ADR-0013): fcfs, spf (with
+  aging) and tenant-fair; on a two-tenant backlog the light tenant's TTFT p99 13.7 → 1.4 s
+  at no throughput cost; `fair` is the server default. Next: swap vs recompute preemption
+  (with the host-memory snapshot tier).
 - [ ] **M6 — Speculative decoding + quantization.** n-gram/prompt-lookup drafting first, then
   MTP-head and draft-model drafting (Qwen3.5-0.8B → Qwen3.5-2B-INT8 fits in 4 GB); rejection
   sampling with recurrent-state rollback; INT8 then INT4 weight-only (AWQ/GPTQ published weights

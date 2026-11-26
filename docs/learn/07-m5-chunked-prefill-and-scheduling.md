@@ -1,14 +1,15 @@
-# 07 — M5: Chunked prefill and prefix caching (next: scheduling policies)
+# 07 — M5: Chunked prefill, prefix caching and scheduling policies
 
 M5 is about *what runs in each step* rather than how fast one step runs. Its first stage is
-chunked prefill (EVIDENCE E-22), its second prefix caching (E-23, ADR-0012). Scheduling
-policies come next.
+chunked prefill (EVIDENCE E-22), its second prefix caching (E-23, ADR-0012), its third
+admission policies (E-25, ADR-0013).
 
 | Stage | What | Status |
 |---|---|---|
 | **a** | Chunked prefill: long prompts split across steps under a token budget | done (`6dfe9b1`, E-22) |
 | **b** | Prefix caching (shared prompt beginnings computed once), with DeltaNet state snapshots | done (`3e525cd`, E-23) |
-| c | Scheduling policies (shortest-prompt-first, tenant fairness), swap vs recompute preemption | planned |
+| **c** | Admission policies (shortest-prompt-first, tenant fairness) | done (E-25) |
+| d | Swap vs recompute preemption | planned |
 
 ---
 
@@ -188,6 +189,79 @@ Each turn of a conversation resends the whole history, so it should mostly hit t
    "preemptions".
 7. With plain LRU and 2 slots, why did *batches* of prompts evict the useful snapshot when one
    prompt at a time didn't?
+
+---
+
+# Part c: who goes first (E-25, ADR-0013)
+
+## The problem: the queue decides who waits
+
+Until now the scheduler admitted waiting requests in arrival order (first come, first served,
+"FCFS"). That only matters when the server is behind, but then it matters a lot. Picture two
+clients sharing the server: a batch job that sends 39 long documents to summarize, and a chat
+app whose 9 short questions arrive mixed in between them. Each step can prefill about two
+documents, so getting through the backlog takes ~14 s. Under FCFS a short question that
+arrived after 30 documents waits behind all 30, although answering it would cost the server
+almost nothing. Measured: the chat app's 99th-percentile first token was **13.7 s**, exactly
+as bad as the batch job's.
+
+## The idea: a policy picks the next request
+
+Only one decision changes: *which waiting request is admitted next*. Everything else stays:
+
+- Running requests still get one token every step (reordering those would only cause stalls).
+- A request that was preempted goes first: it was already running, and no policy may starve it.
+- **No skipping.** If the chosen request doesn't fit in memory, admission stops for this step,
+  instead of letting smaller requests slip past. Otherwise a big request could wait forever.
+
+Three policies:
+
+- **`fcfs`**: arrival order, as before.
+- **`spf`, shortest prompt first.** Prompt length is known on arrival and predicts how
+  expensive the prefill is. The catch is *starvation*: with a steady stream of short prompts, a
+  long one would never be picked. So its score is `prompt tokens − 500 × seconds waited`: every
+  second of waiting is worth 500 tokens, so a prompt 500 tokens longer than everyone else waits
+  at most about one second extra. This is called **aging**.
+- **`fair`, per tenant.** Each tenant (the `user` field of the request) has a counter of the
+  tokens the server has processed for it. The next request comes from the tenant with the
+  smallest counter; within a tenant, arrival order. One rule matters: a tenant that was idle is
+  raised to the smallest active counter when it comes back. Otherwise a tenant idle for an
+  hour would have a huge credit and take over the server.
+
+With only one tenant, `fair` gives exactly the FCFS order (a property test checks this), so it
+costs nothing when nobody sets `user`.
+
+## Results (E-25)
+
+| 48 requests at once | fcfs | spf | fair |
+|---|---|---|---|
+| Short questions, first token p99 | 13.7 s | **1.3 s** | **1.4 s** |
+| Long documents, first token p99 | 14.1 s | 14.6 s | 14.2 s |
+| Throughput | 174 tok/s | 171 tok/s | 174 tok/s |
+
+- **Why fair gives ~1.35 s:** in the first step both counters are 0, so it goes by arrival.
+  After that step the batch job's counter is ~1,000 tokens ahead, so all 9 questions are
+  admitted in the second step. Two prefill steps ≈ 1.35 s.
+- **Why the batch job barely notices:** the questions are 2% of the prompt tokens. Serving
+  them first moves the batch job's finish by a fraction of a second.
+- **At 1 request per second all three are the same.** Requests start when they arrive, so there
+  is no queue to order. A policy only helps when requests are waiting.
+- **Decision:** the server's default is now `fair`. `spf` helped just as much here but cost 2%
+  throughput, and it can't help a tenant whose prompts happen to be long.
+
+**Still to do in M5:** when memory runs out a running request is preempted and later its whole
+prompt is recomputed. The alternative is to copy its KV and DeltaNet state to CPU memory and
+back ("swap"). That needs the same CPU-memory buffer as cheaper snapshots (part b), so they
+come together.
+
+## Check yourself (part c)
+1. Why does FCFS give a short request the same p99 first token as the long ones in a backlog?
+2. Why must a policy never skip a request that doesn't fit, even though skipping would keep
+   the GPU busier?
+3. Without aging, construct a workload where SPF never serves some request.
+4. Why is an idle tenant's counter raised when it returns, instead of left where it was?
+5. Why did all three policies measure the same at 1 request per second?
+6. Why can `fair` be the default without changing anything for a single client?
 
 ---
 

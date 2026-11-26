@@ -57,6 +57,7 @@ class ContinuousBatchEngine(EngineBase):
         cuda_graphs: bool | None = None,
         prefix_caching: bool = False,
         num_prefix_snapshots: int | None = None,
+        policy: str = "fcfs",
     ) -> None:
         super().__init__(model, tokenizer, max_model_len)
         self.model: PagedModel = model
@@ -134,7 +135,7 @@ class ContinuousBatchEngine(EngineBase):
         snapshots = SnapshotCache(list(range(first_snap, first_snap + n_snap))) if n_snap else None
         self.scheduler = Scheduler(
             self.allocator, block_size, max_num_seqs, self.max_num_batched_tokens, max_model_len,
-            slots=self.slots, prefix_caching=prefix_caching, snapshots=snapshots,
+            slots=self.slots, prefix_caching=prefix_caching, snapshots=snapshots, policy=policy,
         )  # fmt: skip
         self.prefix_caching = self.scheduler.prefix_caching
         self.graphs: DecodeGraphs | None = None
@@ -170,8 +171,8 @@ class ContinuousBatchEngine(EngineBase):
                 self.scheduler.max_num_seqs,
             )  # fmt: skip
         log.info(
-            "prefix caching: %s%s", "on" if self.prefix_caching else "off",
-            f" ({n_snap} DeltaNet state snapshots)" if n_snap else "",
+            "prefix caching: %s%s; scheduling policy: %s", "on" if self.prefix_caching else "off",
+            f" ({n_snap} DeltaNet state snapshots)" if n_snap else "", self.scheduler.policy.name,
         )  # fmt: skip
 
     # ---- memory -------------------------------------------------------------------------------
@@ -278,7 +279,9 @@ class ContinuousBatchEngine(EngineBase):
             while True:
                 req, sink = item
                 seq = self._new_seq(req, sink)
-                self.scheduler.add(SchedSeq(req.request_id, seq.tokens, payload=seq))
+                self.scheduler.add(
+                    SchedSeq(req.request_id, seq.tokens, payload=seq, tenant=req.tenant)
+                )
                 self.metrics.prompt_tokens_total += len(req.prompt_ids)
                 item = self._inbox.get_nowait()
         except queue.Empty:

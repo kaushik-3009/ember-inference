@@ -534,3 +534,41 @@ interviewer is likely to ask, plus short answers.
     between turns, and 8 slots cost so much KV that the histories got evicted instead. Also,
     the chat template drops the empty think block from past replies, so a reply is never
     reused. The next step is a host-memory tier for snapshots.
+
+## S20. Scheduling policies: who waits when the server is behind
+
+- **Situation.** The scheduler admitted requests first come, first served. Under a backlog the
+  queue order decides who waits, and a client sending short questions got stuck behind a
+  client sending long documents.
+- **Task.** Add shortest-prompt-first and tenant-fair admission without breaking the
+  scheduler's guarantees (no starvation, exact output, preempted work resumes first), measure
+  when each one helps, and pick a default.
+- **Action.**
+  - Made admission a one-method policy (`pick` the next waiting request) with two hooks
+    (request arrived, tokens served). Shared rules stay in the scheduler: preempted requests
+    first, no skipping a request that doesn't fit.
+  - SPF with aging (500 tokens of priority per second waited), so a long prompt's extra wait is
+    bounded; a test shows a stream of short prompts starving a long one without aging and not
+    with it.
+  - Tenant fairness with per-tenant token counters, after the virtual token counter from the
+    OSDI'24 LLM fairness paper, simplified to admission. Idle tenants are raised to the active
+    minimum so idleness isn't banked as credit.
+  - The existing random-workload scheduler simulation runs under every policy; a property test
+    proves `fair` with one tenant admits in exactly FCFS order.
+  - A new two-tenant benchmark workload (the tenant is the OpenAI `user` field), per-tenant
+    latency in the report.
+- **Result (E-25).** With 48 requests queued, the short-question tenant's first-token p99 went
+  13.7 s → 1.4 s under `fair` (1.3 s under SPF), the long-document tenant's moved by under 3%,
+  and throughput didn't change with `fair` (−2% with SPF). At 1 req/s all policies were equal.
+  `fair` became the server default.
+- **Follow-ups.**
+  - *Why not reorder running requests too?* Every running request already gets a token every
+    step; the only lever is who starts.
+  - *Why no skipping?* Letting small requests past a big one that doesn't fit keeps the GPU
+    busier but can starve the big one forever. The price is a little idle capacity.
+  - *Why count prompt and output tokens equally?* Simplest defensible cost; the paper weights
+    them by their relative cost. On this GPU a prefill token is much cheaper per token than a
+    decode token, so a weighted counter is the obvious next experiment.
+  - *What did the 1 req/s result teach?* A policy can only reorder a queue; without one it
+    can't help. The remaining light-load tail is a single long prefill, which chunked prefill
+    (E-22) addresses.
