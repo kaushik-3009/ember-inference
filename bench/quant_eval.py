@@ -3,8 +3,8 @@
     python -m bench.quant_eval --model-dir ~/models/qwen3.5-0.8b [--windows 24] [--label m6d]
 
 For each weight format (fp16 = W16A32, the baseline; int8; int4 with groups of 128):
-  - perplexity over `--windows` non-overlapping 512-token windows of this repository's own docs
-    (docs/learn/*.md, DESIGN.md, README.md: fixed text, no download; not wikitext, so compare
+  - perplexity over `--windows` non-overlapping 512-token windows of this repository's own text
+    (README.md and the ember/ sources: fixed text, no download; not wikitext, so compare
     formats with each other, not with published numbers);
   - top-1 agreement: how often the format's argmax next token equals fp16's on the same text;
   - weight bytes of the quantized matrices (before -> after) and CUDA memory after loading;
@@ -34,8 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def corpus_ids(tok: Tokenizer, n_windows: int) -> list[list[int]]:
-    files = [*sorted((ROOT / "docs" / "learn").glob("*.md")), ROOT / "docs" / "DESIGN.md",
-             ROOT / "README.md"]  # fmt: skip
+    files = [ROOT / "README.md", *sorted((ROOT / "ember").rglob("*.py"))]
     text = "\n\n".join(f.read_text(encoding="utf-8") for f in files)
     ids = tok.encode(text)
     wins = [ids[i : i + WINDOW] for i in range(0, len(ids) - WINDOW + 1, WINDOW)]

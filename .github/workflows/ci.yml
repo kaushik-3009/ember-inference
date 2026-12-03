@@ -1,7 +1,7 @@
 name: ci
 
 # Hosted runners have no GPU: this runs the static checks and the CPU test tier.
-# GPU kernels and real-weight golden tests run locally via scripts/gate.sh (DESIGN.md §8).
+# GPU kernels and real-weight golden tests run locally via scripts/gate.sh.
 on:
   push:
   pull_request:

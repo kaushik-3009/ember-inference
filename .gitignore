@@ -12,3 +12,7 @@ bench/results/raw/
 .nsys-rep
 *.ncu-rep
 .hypothesis/
+
+# private notes, kept locally only
+docs/
+monitor.ps1
