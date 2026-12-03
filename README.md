@@ -21,8 +21,8 @@
 
 Ember serves Qwen3-0.6B and the hybrid Qwen3.5-0.8B (Gated DeltaNet + attention) on a 4 GB
 laptop GPU without tensor cores. With the same GPU, prompts and load generator, it reaches
-3.4× the offline throughput of llama.cpp and meets a latency SLO at every load tested. Its
-greedy output matches Hugging Face transformers token for token. Raw benchmark data is in
+3.4× the offline throughput of llama.cpp and stays within the latency target (below) at
+twice the load. Its greedy output matches Hugging Face transformers token for token. Raw benchmark data is in
 [`bench/results/`](bench/results).
 
 ## Milestones
@@ -86,12 +86,12 @@ Qwen3.5-0.8B, wall time of one decode step:
 ## Problems solved along the way
 
 - **fp16 matmuls were 6× slower than fp32 on this GPU** (no tensor cores). Weights are stored
-  in fp16 and converted to fp32 in registers by a custom Triton GEMM, so memory halves and
-  speed stays.
+  in fp16 and converted to fp32 in registers by a custom Triton GEMM: half the weight memory,
+  2.61 TFLOPS against 2.72 for plain fp32.
 - **A latency tail caused by kernel recompiles.** A Triton kernel took a per-step value as a
   compile-time constant and recompiled (~1 s) during serving. A per-step trace found it; a
   cold-cache benchmark mode confirmed the fix: p99 time to first token 1,435 → 775 ms.
-- **Profiling changed the plan.** A flash-attention prefill kernel was next on the plan, but
+- **Prefill profiling.** A flash-attention prefill kernel was next on the plan, but
   attention was 3–6% of prefill time. Re-tiling the prefill matmuls cut long-prompt time to
   first token by 10%. The first fused DeltaNet prefill kernel was 4× slower than PyTorch
   (register spills); a sweep of compiled variants found a shape without spills, 2.6–6.3× faster

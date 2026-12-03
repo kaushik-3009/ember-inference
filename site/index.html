@@ -15,7 +15,7 @@
   --card: #ffffff;
   --ink: #16232d;
   --muted: #5a6b77;
-  --line: rgba(22, 35, 45, 0.12);
+  --line: rgba(22, 35, 45, 0.10);
   --line2: rgba(22, 35, 45, 0.22);
   --ember: #d4500f;
   --ember-soft: rgba(212, 80, 15, 0.16);
@@ -31,7 +31,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --paper: #0f161b; --grid: rgba(220, 232, 240, 0.045); --card: #151f26; --ink: #e5edf2;
-    --muted: #93a4b1; --line: rgba(229, 237, 242, 0.11); --line2: rgba(229, 237, 242, 0.22);
+    --muted: #93a4b1; --line: rgba(229, 237, 242, 0.10); --line2: rgba(229, 237, 242, 0.22);
     --ember: #ff7a3d; --ember-soft: rgba(255, 122, 61, 0.18);
     --cool: #4fb6c4; --cool-soft: rgba(79, 182, 196, 0.18); --old: #5d6c77; --good: #5cc07a; --bad: #ff6b5e;
     color-scheme: dark;
@@ -48,12 +48,11 @@ body {
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   padding-block: 0 64px;
-  overflow-x: clip;
 }
 .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 88px; }
 h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
 h2 { font-size: clamp(28px, 4.2vw, 40px); font-weight: 800; font-stretch: 78%; letter-spacing: -0.01em; line-height: 1.05; }
-h3 { font-size: 19px; font-weight: 700; font-stretch: 90%; }
+h3 { font-size: 20px; font-weight: 700; font-stretch: 90%; margin-top: 12px; }
 p { margin: 0; max-width: 68ch; }
 a { color: var(--ember); }
 .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -71,11 +70,21 @@ button[aria-pressed="true"] { background: var(--ember); border-color: var(--embe
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 canvas { width: 100%; display: block; }
 
+/* Narrated animation: caption + step controls */
+.caprow { display: flex; gap: 14px; align-items: flex-start; border-top: 1px solid var(--line); padding-top: 14px; }
+.cap { flex: 1; min-height: 3.2em; font-size: 15.5px; }
+.cap b { font-family: var(--mono); font-size: 12px; font-weight: 500; color: #fff; background: var(--ember); border-radius: 4px; padding: 1px 6px; margin-right: 8px; vertical-align: 1px; }
+.ctl { display: flex; gap: 6px; flex-shrink: 0; }
+.ctl button { padding: 5px 10px; font-size: 13px; min-width: 34px; }
+.legend { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+.legend b { color: var(--ink); font-weight: 600; font-family: var(--mono); }
+
 /* Hero */
 header { padding-top: 56px; display: flex; flex-direction: column; gap: 22px; }
 .wordmark { font-size: clamp(76px, 15vw, 168px); font-weight: 900; font-stretch: 68%; line-height: 0.82; letter-spacing: -0.02em; }
 .wordmark span { color: var(--ember); }
-.tagline { font-size: clamp(18px, 2.2vw, 22px); max-width: 52ch; }
+.tagline { font-size: clamp(18px, 2.2vw, 22px); max-width: 54ch; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .stat { background: var(--card); padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
 .stat b { font-family: var(--display); font-size: 38px; font-weight: 800; font-stretch: 75%; line-height: 1; color: var(--ember); }
@@ -84,9 +93,8 @@ nav.toc { display: flex; flex-wrap: wrap; gap: 6px 8px; }
 nav.toc a { font-family: var(--mono); font-size: 12.5px; color: var(--ink); text-decoration: none; border: 1px solid var(--line2); border-radius: 999px; padding: 4px 11px; background: var(--card); }
 nav.toc a:hover { border-color: var(--ember); color: var(--ember); }
 
-/* Journey */
-.chart { display: flex; flex-direction: column; gap: 8px; }
-.cols-area { position: relative; height: 230px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; align-items: end; border-bottom: 1px solid var(--line2); }
+/* Overview */
+.cols-area { position: relative; height: 230px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; align-items: end; border-bottom: 1px solid var(--line2); margin-top: 18px; }
 .colbar { justify-self: center; width: min(88px, 72%); height: 0; background: var(--old); border-radius: 4px 4px 0 0; position: relative; transition: height 900ms cubic-bezier(.2,.8,.2,1); }
 .colbar.hot { background: var(--ember); }
 .colbar i { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 4px; font: 500 13px var(--mono); font-style: normal; white-space: nowrap; }
@@ -102,7 +110,7 @@ nav.toc a:hover { border-color: var(--ember); color: var(--ember); }
 .ms .eff strong { color: var(--ink); font-weight: 600; }
 .ms .go { color: var(--muted); font-family: var(--mono); }
 .ms.wip b { color: var(--muted); }
-.mslist { display: flex; flex-direction: column; }
+.mslist { display: flex; flex-direction: column; gap: 0; }
 .mslist .ms:first-child { border-top: 0; }
 
 /* Bars */
@@ -137,16 +145,12 @@ nav.toc a:hover { border-color: var(--ember); color: var(--ember); }
 .membar { display: flex; height: 54px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line2); }
 .membar div { display: flex; align-items: center; justify-content: center; font: 12px var(--mono); color: #fff; white-space: nowrap; overflow: hidden; min-width: 0; transition: flex-grow 1100ms cubic-bezier(.2,.8,.2,1); }
 .membar .w { background: #567689; } .membar .kv { background: var(--ember); } .membar .rest { background: var(--old); }
-.legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
-.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
-.legend b { color: var(--ink); font-weight: 600; font-family: var(--mono); }
 
 /* Prefill stack */
 .stack { display: flex; height: 46px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); }
 .seg { display: flex; align-items: center; justify-content: center; font-size: 12px; font-family: var(--mono); color: #fff; min-width: 0; overflow: hidden; white-space: nowrap; }
 .seg.attn { background: var(--ember); outline: 2px solid var(--ember); }
 .seg.lin { background: #3b5566; } .seg.mlp { background: #567689; } .seg.dn { background: var(--cool); } .seg.rest { background: var(--old); }
-.callout { border-left: 3px solid var(--ember); padding: 4px 0 4px 14px; }
 
 /* Exactness grid */
 .cells { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 4px; }
@@ -155,20 +159,21 @@ nav.toc a:hover { border-color: var(--ember); color: var(--ember); }
 @keyframes pop { from { transform: scale(.3); opacity: .25; } to { transform: scale(1); opacity: 1; } }
 
 /* Speculative decoding */
-.spec { display: flex; flex-direction: column; gap: 10px; }
+.spec-grid { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px 14px; align-items: center; }
+.spec-grid .src { padding-top: 2px; }
 .toks { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--mono); font-size: 14px; min-height: 30px; align-items: center; }
-.tok { padding: 3px 7px; border-radius: 4px; border: 1px solid transparent; transition: background 200ms, border-color 200ms, color 200ms; }
+.tok { padding: 3px 7px; border-radius: 4px; border: 1px solid transparent; transition: background 250ms, border-color 250ms; }
+.tok.last { border-color: var(--ink); }
 .tok.match { background: var(--cool-soft); border-color: var(--cool); }
 .tok.copy { background: var(--cool-soft); }
 .tok.fresh { background: var(--ember-soft); }
-.draft { display: flex; gap: 6px; flex-wrap: wrap; min-height: 34px; align-items: center; font-family: var(--mono); font-size: 14px; }
-.draft .d { padding: 4px 9px; border-radius: 4px; border: 1.5px dashed var(--line2); color: var(--muted); }
-.draft .d.ok { border: 1.5px solid var(--good); color: var(--good); background: rgba(47, 138, 76, 0.1); }
+.tok.new { outline: 2px solid var(--ember); outline-offset: 1px; }
+.draft { display: flex; gap: 6px; flex-wrap: wrap; min-height: 32px; align-items: center; font-family: var(--mono); font-size: 14px; }
+.draft .d { padding: 3px 9px; border-radius: 4px; border: 1.5px dashed var(--line2); color: var(--muted); }
+.draft .d.ok { border: 1.5px solid var(--good); color: var(--good); }
 .draft .d.no { border: 1.5px solid var(--bad); color: var(--bad); text-decoration: line-through; }
 .draft .d.fix { border: 1.5px solid var(--ember); color: var(--ember); background: var(--ember-soft); }
-.draft .note { font-family: var(--body); font-size: 13px; color: var(--muted); }
-.speccount { font-family: var(--mono); font-size: 13px; color: var(--muted); }
-.speccount b { color: var(--ink); }
+.draft .note { font-family: var(--body); font-size: 13.5px; color: var(--muted); }
 
 /* Token race */
 .lane { display: grid; grid-template-columns: 150px minmax(0, 1fr) 92px; gap: 14px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
@@ -189,7 +194,7 @@ nav.toc a:hover { border-color: var(--ember); color: var(--ember); }
 .bug .tag { font-family: var(--mono); font-size: 11px; color: var(--ember); letter-spacing: .06em; text-transform: uppercase; }
 .bug p { font-size: 14.5px; color: var(--muted); }
 .mini { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
-.mini .track { height: 14px; }
+.mini .track { height: 16px; }
 
 footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
 
@@ -205,6 +210,8 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   .ms .go { display: none; }
   .cols-area, .cols-lab { gap: 8px; }
   .panel { padding: 16px; }
+  .caprow { flex-direction: column; }
+  .spec-grid { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -218,25 +225,25 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   <header>
     <div class="eyebrow">LLM inference engine · written from scratch · one 4 GB laptop GPU</div>
     <h1 class="wordmark">Emb<span>e</span>r</h1>
-    <p class="tagline">A model forward pass, paged KV cache, continuous-batching scheduler, streaming server and custom Triton kernels, built one milestone at a time on a GTX 1650 Ti, with every step measured against the one before.</p>
+    <p class="tagline">Ember runs language models and serves them over an OpenAI-compatible API. It was built in milestones on a GTX 1650 Ti, and each one was measured against the one before.</p>
     <div class="stats">
-      <div class="stat"><b class="num">3.4×</b><span>llama.cpp's offline throughput, same GPU and prompts</span></div>
+      <div class="stat"><b class="num">3.4×</b><span>llama.cpp's throughput on the same GPU and prompts</span></div>
       <div class="stat"><b class="num">5×</b><span>faster decode step: 69–96 ms → 14–26 ms</span></div>
-      <div class="stat"><b class="num">50/50</b><span>greedy outputs identical to Hugging Face</span></div>
+      <div class="stat"><b class="num">50/50</b><span>test prompts with output identical to Hugging Face</span></div>
       <div class="stat"><b class="num">9.9×</b><span>chat throughput since the first served version</span></div>
     </div>
     <nav class="toc" aria-label="Sections">
-      <a href="#journey">Overview</a><a href="#m0">M0–M1 Foundations</a><a href="#m3">M2–M3 Batching</a><a href="#m35">M3.5 Memory</a><a href="#m4">M4 Kernels</a><a href="#m5">M5 Scheduling</a><a href="#m6">M6 Speculative decoding</a><a href="#vs">vs llama.cpp</a><a href="#bugs">Bugs</a>
+      <a href="#journey">Overview</a><a href="#m0">M0–M1 The model</a><a href="#m3">M2–M3 Batching</a><a href="#m35">M3.5 Memory</a><a href="#m4">M4 Kernels</a><a href="#m5">M5 Scheduling</a><a href="#m6">M6 Speculative decoding</a><a href="#vs">vs llama.cpp</a><a href="#bugs">Bugs</a>
     </nav>
   </header>
 
   <!-- ================= OVERVIEW ================= -->
   <section id="journey" aria-labelledby="journey-h">
     <div class="eyebrow">Overview</div>
-    <h2 id="journey-h">Seven milestones, each building on the last</h2>
+    <h2 id="journey-h">Milestones at a glance</h2>
     <div class="panel">
-      <div class="chart" data-cols data-max="500">
-        <div class="src">Chat throughput, output tokens per second (Qwen3-0.6B, 32 requests at once)</div>
+      <div class="src">Chat throughput in output tokens per second: Qwen3-0.6B, 32 requests sent at once</div>
+      <div data-cols data-max="500">
         <div class="cols-area">
           <div class="colbar" data-v="47"><i>47</i></div>
           <div class="colbar" data-v="90"><i>90</i></div>
@@ -244,50 +251,52 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
           <div class="colbar hot" data-v="466"><i>466</i></div>
           <div class="refline" style="bottom: 27%"><span>llama.cpp 135</span></div>
         </div>
-        <div class="cols-lab"><span><b>M2</b>first server</span><span><b>M3</b>paged KV</span><span><b>M3.5</b>fp16 weights</span><span><b>M4</b>kernels</span></div>
       </div>
+      <div class="cols-lab"><span><b>M2</b>first server</span><span><b>M3</b>paged KV</span><span><b>M3.5</b>fp16 weights</span><span><b>M4</b>kernels</span></div>
     </div>
     <div class="panel mslist">
-      <a class="ms" href="#m0"><b>M0</b><span class="what">Toolchain, tests, GPU measurements</span><span class="eff">fp16 matmuls run <strong>6× slower</strong> than fp32 on this GPU, which shapes every later choice</span><span class="go">↓</span></a>
-      <a class="ms" href="#m1"><b>M1</b><span class="what">The model's forward pass, from scratch</span><span class="eff"><strong>Bit-for-bit</strong> equal to Hugging Face</span><span class="go">↓</span></a>
-      <a class="ms" href="#m3"><b>M2</b><span class="what">Batching, sampling, streaming HTTP server</span><span class="eff">First served version: <strong>47 tok/s</strong></span><span class="go">↓</span></a>
-      <a class="ms" href="#m3"><b>M3</b><span class="what">Paged KV cache, continuous batching</span><span class="eff">p99 wait for the first token <strong>25.1 s → 0.52 s</strong></span><span class="go">↓</span></a>
-      <a class="ms" href="#m35"><b>M3.5</b><span class="what">fp16-stored weights; the hybrid Qwen3.5 model</span><span class="eff"><strong>5.8×</strong> more room for the KV cache</span><span class="go">↓</span></a>
+      <a class="ms" href="#m0"><b>M0</b><span class="what">Toolchain, tests, GPU measurements</span><span class="eff">fp16 matmuls run <strong>6× slower</strong> than fp32 on this GPU</span><span class="go">↓</span></a>
+      <a class="ms" href="#m1"><b>M1</b><span class="what">The model, written from scratch</span><span class="eff">Output <strong>bit-for-bit</strong> equal to Hugging Face</span><span class="go">↓</span></a>
+      <a class="ms" href="#m3"><b>M2</b><span class="what">Batching, sampling, HTTP server with streaming</span><span class="eff">First served version: <strong>47 tok/s</strong></span><span class="go">↓</span></a>
+      <a class="ms" href="#m3"><b>M3</b><span class="what">Paged KV cache, continuous batching</span><span class="eff">Slowest first token <strong>25.1 s → 0.52 s</strong></span><span class="go">↓</span></a>
+      <a class="ms" href="#m35"><b>M3.5</b><span class="what">Weights stored in fp16; the Qwen3.5 model</span><span class="eff"><strong>5.8×</strong> more KV cache</span><span class="go">↓</span></a>
       <a class="ms" href="#m4"><b>M4</b><span class="what">Triton kernels, CUDA graphs</span><span class="eff">Decode step <strong>69 → 14 ms</strong>; 466 tok/s</span><span class="go">↓</span></a>
-      <a class="ms" href="#m5"><b>M5</b><span class="what">Chunked prefill, prefix caching, fair admission, swap</span><span class="eff">Worst stall <strong>604 → 180 ms</strong>; shared prompts <strong>2.8×</strong> faster</span><span class="go">↓</span></a>
-      <a class="ms wip" href="#m6"><b>M6</b><span class="what">Speculative decoding, INT8/INT4 weights (in progress)</span><span class="eff">Up to <strong>27%</strong> less time per token on text that copies its input</span><span class="go">↓</span></a>
+      <a class="ms" href="#m5"><b>M5</b><span class="what">Chunked prefill, prefix caching, fair admission, swap</span><span class="eff">Longest pause between tokens <strong>604 → 180 ms</strong></span><span class="go">↓</span></a>
+      <a class="ms wip" href="#m6"><b>M6</b><span class="what">Speculative decoding, INT8/INT4 weights (in progress)</span><span class="eff">Time per token <strong>21.4 → 15.6 ms</strong> on text that repeats the prompt</span><span class="go">↓</span></a>
       <div class="ms wip"><b>M7</b><span class="what">Full benchmark report (next)</span><span class="eff"></span><span></span></div>
     </div>
   </section>
 
-  <!-- ================= M0 + M1 ================= -->
+  <!-- ================= M0 ================= -->
   <section id="m0" aria-labelledby="m0-h">
-    <div class="eyebrow"><b>M0</b> · Foundations</div>
-    <h2 id="m0-h">Measure the GPU before designing for it</h2>
-    <p class="lede">The GTX 1650 Ti has no tensor cores. Half-precision math, the usual default for inference, turned out to be slower than full precision. Ember keeps weights in fp16 to save memory, and converts them to fp32 inside its own kernel to do the math.</p>
+    <div class="eyebrow"><b>M0</b> · The GPU</div>
+    <h2 id="m0-h">What this GPU is fast at</h2>
+    <p class="lede">Most inference engines do their math in half precision (fp16). The GTX 1650 Ti has no tensor cores, and on it fp16 matrix math is 6× slower than full precision (fp32). Ember keeps weights in fp16, which halves their memory, and converts them to fp32 inside its own kernel before multiplying.</p>
     <div class="panel">
       <div class="bars" data-bars data-max="3">
-        <div class="src">Matrix multiply speed, TFLOPS</div>
-        <div class="bar-row"><span class="lab">cuBLAS fp16</span><div class="track"><div class="fill old" data-v="0.42"><i>0.42</i></div></div></div>
-        <div class="bar-row"><span class="lab">cuBLAS fp32</span><div class="track"><div class="fill cool" data-v="2.72"><i>2.72</i></div></div></div>
+        <div class="src">Matrix multiply speed, TFLOPS (higher is faster)</div>
+        <div class="bar-row"><span class="lab">fp16 math</span><div class="track"><div class="fill old" data-v="0.42"><i>0.42</i></div></div></div>
+        <div class="bar-row"><span class="lab">fp32 math</span><div class="track"><div class="fill cool" data-v="2.72"><i>2.72</i></div></div></div>
         <div class="bar-row"><span class="lab">Ember: fp16 stored, fp32 math</span><div class="track"><div class="fill ember" data-v="2.61"><i>2.61</i></div></div></div>
       </div>
     </div>
   </section>
 
+  <!-- ================= M1 ================= -->
   <section id="m1" aria-labelledby="m1-h">
-    <div class="eyebrow"><b>M1</b> · The forward pass</div>
-    <h2 id="m1-h">One token in, 28 layers, one token out</h2>
-    <p class="lede">Each new token runs through every layer of the model, which predicts the next one. Ember's implementation is written from scratch and checked against Hugging Face's on the same weights: same numbers to the last bit, same words.</p>
-    <div class="panel">
-      <canvas id="cv-layers" aria-label="Animation: a token passes through 28 layers; Ember and Hugging Face produce the same text"></canvas>
+    <div class="eyebrow"><b>M1</b> · The model</div>
+    <h2 id="m1-h">How the model produces one token</h2>
+    <p class="lede">Each animation below is split into numbered steps. Use the arrows to go one step at a time, or let it play.</p>
+    <div class="panel anim" id="a-token">
+      <canvas id="cv-token" aria-label="Animation: a prompt is split into tokens, passes through 28 layers, the top-scoring word is appended"></canvas>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
     </div>
     <div class="panel">
-      <div class="cells" id="cells" aria-label="50 golden prompts, all identical"></div>
+      <div class="cells" id="cells" aria-label="50 test prompts, all identical"></div>
       <div class="measured three">
         <div><div class="big new num">50 / 50</div><div class="src">test prompts with identical output, also through the full server under load</div></div>
-        <div><div class="big new num">bit-exact</div><div class="src">fp32 forward pass vs transformers, Qwen3 and Qwen3.5</div></div>
-        <div><div class="big new num">529</div><div class="src">tests: CPU, integration, GPU kernels, real weights</div></div>
+        <div><div class="big new num">bit-exact</div><div class="src">scores equal to Hugging Face's for Qwen3 and Qwen3.5</div></div>
+        <div><div class="big new num">529</div><div class="src">automated tests, from unit tests to real-weight runs</div></div>
       </div>
     </div>
   </section>
@@ -295,16 +304,23 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   <!-- ================= M2 + M3 ================= -->
   <section id="m3" aria-labelledby="m3-h">
     <div class="eyebrow"><b>M2 → M3</b> · Serving many users</div>
-    <h2 id="m3-h">New requests join at the next step</h2>
-    <p class="lede">The first server (M2) ran requests in fixed batches: a new request waited until the whole batch finished. Continuous batching (M3) lets it take the first free slot.</p>
-    <div class="panel">
-      <canvas id="sim" aria-label="Animation: static batching leaves slots idle while a queue builds; continuous batching keeps slots busy"></canvas>
+    <h2 id="m3-h">Continuous batching</h2>
+    <p class="lede">The GPU generates tokens for several requests at once, in a fixed number of slots. The question is when a waiting request gets a slot.</p>
+    <div class="panel anim" id="a-batch">
+      <canvas id="cv-batch" aria-label="Animation: static batching leaves slots empty until the whole batch is done; continuous batching refills a slot at the next step"></canvas>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
     </div>
-    <p class="lede">Each request keeps a KV cache: the model's memory of every token so far. M2 reserved space for the longest possible answer up front. M3 hands out small pages as the answer grows, so the same memory holds more requests at once.</p>
+
+    <h3>Paged KV cache</h3>
+    <p class="lede">For every token, the model stores keys and values that later tokens look back at: the KV cache. The question is how much memory each request gets.</p>
+    <div class="panel anim" id="a-kv">
+      <canvas id="cv-kv" aria-label="Animation: reserving the maximum length wastes most of the memory; allocating small blocks on demand fits twice as many requests"></canvas>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
+    </div>
     <div class="panel">
-      <canvas id="cv-kv" aria-label="Animation: reserved KV memory is mostly empty; paged KV memory is filled with real tokens and runs more requests"></canvas>
+      <div class="src">Measured on Qwen3-0.6B, M2 → M3</div>
       <div class="measured">
-        <div><div class="src">p99 wait for the first token, chat at 0.25 req/s</div><div class="row"><span class="big old num">25.1 s</span><span class="arrow">→</span><span class="big new num">0.52 s</span></div></div>
+        <div><div class="src">slowest first token (p99), chat at 0.25 requests/s</div><div class="row"><span class="big old num">25.1 s</span><span class="arrow">→</span><span class="big new num">0.52 s</span></div></div>
         <div><div class="src">chat throughput</div><div class="row"><span class="big old num">47</span><span class="arrow">→</span><span class="big new num">90 tok/s</span></div></div>
       </div>
     </div>
@@ -313,44 +329,47 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   <!-- ================= M3.5 ================= -->
   <section id="m35" aria-labelledby="m35-h">
     <div class="eyebrow"><b>M3.5</b> · Memory</div>
-    <h2 id="m35-h">Half-size weights, six times the cache</h2>
-    <p class="lede">Storing weights in fp16 (with fp32 math, from M0) halves the 2.2 GiB of weights. On a 4 GB card, the freed memory goes to the KV cache, which decides how many requests can run at once. This milestone also added Qwen3.5, whose DeltaNet layers keep a fixed-size state per request instead of a growing cache.</p>
+    <h2 id="m35-h">Smaller weights, bigger cache</h2>
+    <p class="lede">The card has 4 GB. Weights, the KV cache and the CUDA runtime share it. Storing weights in fp16 (with fp32 math, from M0) frees 1.1 GiB, and all of it goes to the KV cache. More cache means more requests can run at the same time. Click the buttons to compare.</p>
     <div class="panel" id="mem-panel">
       <div class="row" role="group" aria-label="Weight storage">
-        <button type="button" data-mem="0" aria-pressed="true">fp32 weights (M3)</button>
-        <button type="button" data-mem="1" aria-pressed="false">fp16-stored weights (M3.5)</button>
+        <button type="button" data-mem="0" aria-pressed="true">Weights in fp32 (M3)</button>
+        <button type="button" data-mem="1" aria-pressed="false">Weights in fp16 (M3.5)</button>
       </div>
       <div class="membar" id="membar"><div class="w">weights</div><div class="kv">KV</div><div class="rest">runtime</div></div>
       <div class="legend">
         <span style="--c:#567689">weights <b id="mem-w">2.2 GiB</b></span>
         <span style="--c:var(--ember)">KV cache <b id="mem-kv">2,288 tokens</b></span>
-        <span style="--c:var(--old)">CUDA runtime and activations</span>
+        <span style="--c:var(--old)">CUDA runtime and working memory</span>
       </div>
       <div class="measured">
-        <div><div class="src">tokens the KV cache holds</div><div class="row"><span class="big old num">2,288</span><span class="arrow">→</span><span class="big new num">13,376</span></div></div>
+        <div><div class="src">tokens the KV cache can hold</div><div class="row"><span class="big old num">2,288</span><span class="arrow">→</span><span class="big new num">13,376</span></div></div>
         <div><div class="src">chat throughput</div><div class="row"><span class="big old num">84</span><span class="arrow">→</span><span class="big new num">135 tok/s</span></div></div>
       </div>
     </div>
+    <p class="lede">This milestone also added Qwen3.5-0.8B. 18 of its 24 layers are Gated DeltaNet layers, which keep one fixed-size state per request instead of a cache that grows with every token.</p>
   </section>
 
   <!-- ================= M4 ================= -->
   <section id="m4" aria-labelledby="m4-h">
     <div class="eyebrow"><b>M4</b> · Kernels and CUDA graphs</div>
-    <h2 id="m4-h">The GPU was waiting on Python</h2>
-    <p class="lede">A decode step runs about 1,900 small GPU operations, and Python launched each one separately. Each launch took longer than the work itself, so the GPU sat idle between them. A CUDA graph records the whole step once and replays it with a single launch.</p>
-    <div class="panel">
-      <canvas id="cv-launch" aria-label="Animation: before, many launches with idle GPU gaps; after, one graph launch with kernels back to back"></canvas>
+    <h2 id="m4-h">Removing the launch overhead</h2>
+    <div class="panel anim" id="a-launch">
+      <canvas id="cv-launch" aria-label="Animation: Python launches every GPU operation with idle gaps between; a CUDA graph launches the whole step at once"></canvas>
+      <div class="legend"><span style="--c:var(--cool)">Python launching an operation</span><span style="--c:var(--ember)">GPU running it</span><span style="--c:var(--line2)">GPU idle</span></div>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
     </div>
-    <p class="lede">Four changes, measured one at a time. Pick a stage, or play them in order; the thin marker shows where each bar started.</p>
+    <p class="lede">Four changes made the decode step faster. Each was measured on its own: pick one, or play them in order. The thin marker shows the starting time.</p>
     <div class="panel">
       <div class="steps" role="group" aria-label="Optimization stage" id="steps"></div>
       <p class="stepnote" id="stepnote"></p>
       <div class="bars" id="stepbars"></div>
       <div class="axis"><span></span><div class="ticks" id="stepticks"></div></div>
-      <div class="row"><button type="button" id="step-play">Play all stages</button><span class="src">Qwen3.5-0.8B · ms per decode step · rows × context tokens</span></div>
+      <div class="row"><button type="button" id="step-play">Play all stages</button><span class="src">Qwen3.5-0.8B · ms per decode step · requests × tokens of context</span></div>
     </div>
-    <h3>Prefill: profile before optimizing</h3>
-    <p class="lede">A flash-attention prefill kernel was next on the plan. Timing each part of a 520-token prompt showed attention was 3% of the time; the matmuls were 56%.</p>
+
+    <h3>Reading the prompt (prefill)</h3>
+    <p class="lede">The plan said to write a flash-attention kernel for prefill next. Timing each part of a 520-token prefill first showed attention took 3% of the time, and matrix multiplies took 56%. The work went to the multiplies instead.</p>
     <div class="panel">
       <div class="stack" aria-label="Prefill time by component">
         <div class="seg lin" style="flex-grow:28">projections 28%</div>
@@ -359,15 +378,15 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
         <div class="seg attn" style="flex-grow:3" title="attention 3%">3%</div>
         <div class="seg rest" style="flex-grow:18">other 18%</div>
       </div>
-      <div class="callout"><p>The matmuls moved to re-tiled Triton kernels (1.22–1.64× faster per prefill step), and a fused DeltaNet prefill kernel made those layers <b>2.6–6.3× faster</b>.</p></div>
+      <p class="lede" style="font-size:15px">New Triton tiles made the multiplies 1.22–1.64× faster, and a fused DeltaNet prefill kernel made those layers 2.6–6.3× faster.</p>
       <div class="grid2">
         <div class="bars" data-bars data-max="500">
-          <div class="src">long prompts, median wait for the first token (ms)</div>
+          <div class="src">long prompts: median time to first token (ms)</div>
           <div class="bar-row"><span class="lab">before</span><div class="track"><div class="fill old" data-v="448.2"><i>448</i></div></div></div>
           <div class="bar-row"><span class="lab">after</span><div class="track"><div class="fill ember" data-v="397.4"><i>397</i></div></div></div>
         </div>
         <div class="bars" data-bars data-max="150">
-          <div class="src">long prompts, throughput (tok/s)</div>
+          <div class="src">long prompts: throughput (tok/s)</div>
           <div class="bar-row"><span class="lab">before</span><div class="track"><div class="fill old" data-v="126.7"><i>127</i></div></div></div>
           <div class="bar-row"><span class="lab">after</span><div class="track"><div class="fill ember" data-v="137.3"><i>137</i></div></div></div>
         </div>
@@ -378,36 +397,43 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   <!-- ================= M5 ================= -->
   <section id="m5" aria-labelledby="m5-h">
     <div class="eyebrow"><b>M5</b> · Scheduling</div>
-    <h2 id="m5-h">Long prompts no longer freeze everyone else</h2>
-    <p class="lede">Reading a long prompt (prefill) used to take a whole step, and every user already streaming had to wait for it. Chunked prefill splits the prompt into 256-token pieces and keeps decoding the others in every step.</p>
-    <div class="panel">
-      <canvas id="cv-chunk" aria-label="Animation: without chunking, a long prefill step creates a big gap in other users' tokens; with chunking the gaps stay small"></canvas>
+    <h2 id="m5-h">Chunked prefill</h2>
+    <div class="panel anim" id="a-chunk">
+      <canvas id="cv-chunk" aria-label="Animation: without chunking a long prompt blocks other users; with chunking they keep receiving tokens"></canvas>
+      <div class="legend"><span style="--c:var(--ember)">reading the new prompt</span><span style="--c:var(--cool)">one token for each user</span><span style="--c:var(--ink)">a token reaches a user</span></div>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
     </div>
-    <h3>Prefix caching: compute a shared prompt once</h3>
-    <p class="lede">Requests that start with the same text (a system prompt, a shared document) reuse its cached KV blocks. Qwen3.5's DeltaNet layers also need their state at the exact reuse point, so Ember saves a state snapshot there during the first prefill.</p>
+
+    <h3>Prefix caching</h3>
+    <div class="panel anim" id="a-prefix">
+      <canvas id="cv-prefix" aria-label="Animation: the first request computes all blocks; later requests reuse the shared blocks"></canvas>
+      <div class="legend"><span style="--c:var(--ember)">computed</span><span style="--c:var(--cool)">reused from the cache</span></div>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
+    </div>
     <div class="panel">
-      <canvas id="cv-prefix" aria-label="Animation: the first request computes all blocks; later requests reuse the shared blocks and compute only their own"></canvas>
+      <div class="src">Measured on Qwen3.5-0.8B, 450-token shared context</div>
       <div class="measured">
-        <div><div class="src">p99 wait for the first token, shared 450-token context</div><div class="row"><span class="big old num">8.4 s</span><span class="arrow">→</span><span class="big new num">1.1 s</span></div></div>
-        <div><div class="src">throughput on that workload</div><div class="row"><span class="big new num">2.8×</span></div></div>
+        <div><div class="src">slowest first token (p99)</div><div class="row"><span class="big old num">8.4 s</span><span class="arrow">→</span><span class="big new num">1.1 s</span></div></div>
+        <div><div class="src">throughput</div><div class="row"><span class="big new num">2.8×</span></div></div>
       </div>
     </div>
-    <h3>Who goes next, and what happens when memory runs out</h3>
+
+    <h3>Admission and preemption</h3>
     <div class="grid2">
       <div class="panel">
-        <p>With one user sending long documents and another sending short questions, admitting requests <b>fairly per user</b> stops the light user from waiting behind the heavy one, at no cost to throughput.</p>
+        <p>One user sends long documents, another sends short questions. Taking requests in arrival order makes the short questions wait behind the documents. Taking turns per user fixes that, with no loss in throughput.</p>
         <div class="bars mini" data-bars data-max="14">
-          <div class="src">light user's p99 wait for the first token (s)</div>
-          <div class="track"><div class="fill old" data-v="13.7"><i>13.7 first come, first served</i></div></div>
-          <div class="track"><div class="fill ember" data-v="1.4"><i>1.4 fair</i></div></div>
+          <div class="src">short-question user: slowest first token (s)</div>
+          <div class="track"><div class="fill old" data-v="13.7"><i>13.7 in arrival order</i></div></div>
+          <div class="track"><div class="fill ember" data-v="1.4"><i>1.4 taking turns</i></div></div>
         </div>
       </div>
       <div class="panel">
-        <p>When the KV cache is full, a paused request's cache and DeltaNet state are <b>copied to CPU memory</b> and back, instead of being thrown away and recomputed.</p>
+        <p>When the KV cache is full, one request has to pause. Ember copies its cache and DeltaNet state to CPU memory and back, instead of deleting them and recomputing later.</p>
         <div class="bars mini" data-bars data-max="600">
           <div class="src">cost of pausing one request (ms)</div>
           <div class="track"><div class="fill old" data-v="590"><i>83–590 recompute</i></div></div>
-          <div class="track"><div class="fill ember" data-v="17"><i>12–17 swap</i></div></div>
+          <div class="track"><div class="fill ember" data-v="17"><i>12–17 copy</i></div></div>
         </div>
       </div>
     </div>
@@ -416,32 +442,33 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   <!-- ================= M6 ================= -->
   <section id="m6" aria-labelledby="m6-h">
     <div class="eyebrow"><b>M6</b> · Speculative decoding</div>
-    <h2 id="m6-h">Guess several tokens, check them in one step</h2>
-    <p class="lede">A decode step costs about the same whether it checks one token or five. When the answer copies text from the prompt, Ember looks up the last few tokens in the prompt, proposes the words that followed as drafts, and verifies them all in one step. Correct drafts are kept; the first wrong one is replaced by the model's own token.</p>
-    <div class="panel spec" id="spec">
-      <div class="src">Prompt</div>
-      <div class="toks" id="spec-prompt"></div>
-      <div class="src">Drafts for this step</div>
-      <div class="draft" id="spec-draft"></div>
-      <div class="src">Output</div>
-      <div class="toks" id="spec-out"></div>
-      <div class="speccount" id="spec-count"></div>
+    <h2 id="m6-h">Several tokens per step</h2>
+    <p class="lede">A decode step costs about the same whether the model checks one token or five. If the answer repeats words from the prompt, Ember can guess the next few words from the prompt and have the model check all of them in one step.</p>
+    <div class="panel anim" id="a-spec">
+      <div class="spec-grid">
+        <span class="src">prompt</span><div class="toks" id="spec-prompt"></div>
+        <span class="src">guesses</span><div class="draft" id="spec-draft"></div>
+        <span class="src">answer</span><div class="toks" id="spec-out"></div>
+      </div>
+      <div class="legend"><span style="--c:var(--cool)">guessed correctly, from the prompt</span><span style="--c:var(--ember)">produced by the model</span></div>
+      <div class="caprow"><div class="cap" aria-live="polite"></div><div class="ctl"></div></div>
     </div>
-    <p class="lede">DeltaNet layers fold every token into their state, so a wrong draft would leave a trace. Ember checks drafts without writing the state, then replays only the accepted tokens, in one fused kernel per layer.</p>
+    <p class="lede">The hard part is Qwen3.5's DeltaNet layers: each token updates their state, so a wrong guess would corrupt it. Ember checks the guesses without saving the state, then reruns only the accepted tokens, in one fused kernel per layer.</p>
     <div class="panel">
+      <div class="src">Measured on Qwen3.5-0.8B at 1 request per second</div>
       <div class="measured three">
-        <div><div class="src">drafts accepted, text that copies its prompt</div><div class="big new num">98–99%</div></div>
-        <div><div class="src">time per output token there, 1 request/s</div><div class="row"><span class="big old num">21.4</span><span class="arrow">→</span><span class="big new num">15.6 ms</span></div></div>
-        <div><div class="src">drafts accepted, ordinary chat</div><div class="big new num">74–80%</div></div>
+        <div><div class="src">guesses accepted, answers that repeat the prompt</div><div class="big new num">98–99%</div></div>
+        <div><div class="src">time per token on those answers</div><div class="row"><span class="big old num">21.4</span><span class="arrow">→</span><span class="big new num">15.6 ms</span></div></div>
+        <div><div class="src">guesses accepted, ordinary chat</div><div class="big new num">74–80%</div></div>
       </div>
     </div>
   </section>
 
   <!-- ================= VS LLAMA.CPP ================= -->
   <section id="vs" aria-labelledby="vs-h">
-    <div class="eyebrow">Head to head</div>
-    <h2 id="vs-h">Ember vs llama.cpp on the same GPU</h2>
-    <p class="lede">Each lane prints tokens at that engine's median time per output token: Qwen3-0.6B, chat at 0.25 requests per second.</p>
+    <div class="eyebrow">Comparison</div>
+    <h2 id="vs-h">Ember and llama.cpp on the same GPU</h2>
+    <p class="lede">Each lane prints tokens at that engine's measured median time per token: Qwen3-0.6B, chat at 0.25 requests per second.</p>
     <div class="panel" id="race">
       <div class="lane m2"><div class="who"><b>Ember M2</b><span>50.7 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
       <div class="lane llama"><div class="who"><b>llama.cpp</b><span>28.2 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
@@ -450,7 +477,7 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
     </div>
     <div class="grid2">
       <div class="panel">
-        <h3>Chat throughput <span class="src">tok/s</span></h3>
+        <h3 style="margin:0">Chat throughput <span class="src">tok/s</span></h3>
         <div class="bars" data-bars data-max="500">
           <div class="bar-row"><span class="lab">Ember M2</span><div class="track"><div class="fill old" data-v="47.0"><i>47</i></div></div></div>
           <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="135.4"><i>135</i></div></div></div>
@@ -458,7 +485,7 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
         </div>
       </div>
       <div class="panel">
-        <h3>Long prompts <span class="src">tok/s</span></h3>
+        <h3 style="margin:0">Long prompts <span class="src">tok/s</span></h3>
         <div class="bars" data-bars data-max="150">
           <div class="bar-row"><span class="lab">Ember M2</span><div class="track"><div class="fill old" data-v="27.7"><i>28</i></div></div></div>
           <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="40.6"><i>41</i></div></div></div>
@@ -467,8 +494,8 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       </div>
     </div>
     <div class="panel">
-      <h3>Where llama.cpp still wins: the first token</h3>
-      <p class="lede" style="font-size:15px">Its fp16 prefill is faster than Ember's fp32 math on this GPU. Median wait for the first token, long prompts at 0.5 requests per second:</p>
+      <h3 style="margin:0">llama.cpp returns the first token sooner</h3>
+      <p class="lede" style="font-size:15px">Its fp16 prefill is faster than Ember's fp32 math on this GPU. Median time to first token, long prompts at 0.5 requests per second:</p>
       <div class="bars" data-bars data-max="400">
         <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="134.6"><i>135 ms</i></div></div></div>
         <div class="bar-row"><span class="lab">Ember M4</span><div class="track"><div class="fill ember" data-v="337.2"><i>337 ms</i></div></div></div>
@@ -479,22 +506,22 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
   <!-- ================= BUGS ================= -->
   <section id="bugs" aria-labelledby="bugs-h">
     <div class="eyebrow">Bugs</div>
-    <h2 id="bugs-h">Four bugs that only showed up under load</h2>
+    <h2 id="bugs-h">Bugs that appeared only under load</h2>
     <div class="grid2">
       <div class="panel bug">
-        <span class="tag">M4 · compile tail</span>
-        <h3>The kernel recompiled itself mid-serving</h3>
-        <p>A per-step value was a compile-time constant, so new context lengths triggered ~1 s Triton compiles while users waited. A warm kernel cache hid it; a cold-start benchmark mode exposed it.</p>
+        <span class="tag">M4 · recompiles</span>
+        <h3 style="margin:0">A kernel recompiled while serving</h3>
+        <p>A kernel treated the context length as a compile-time constant, so each new length triggered a ~1 s Triton compile while a user waited. Benchmarks with a warm kernel cache did not show it; a benchmark mode that starts with an empty cache did.</p>
         <div class="mini bars" data-bars data-max="1500">
-          <div class="src">chat p99 wait for the first token, fresh server (ms)</div>
+          <div class="src">chat, slowest first token on a fresh server (ms)</div>
           <div class="track"><div class="fill old" data-v="1435"><i>1,435</i></div></div>
           <div class="track"><div class="fill ember" data-v="775"><i>775</i></div></div>
         </div>
       </div>
       <div class="panel bug">
         <span class="tag">M4 · index type</span>
-        <h3>int32 here, int64 there</h3>
-        <p>An audit counted which kernels compiled after the server was ready. One did: two code paths passed different integer types, and Triton compiles once per type.</p>
+        <h3 style="margin:0">int32 in one place, int64 in another</h3>
+        <p>An audit logged every kernel compiled after startup. One remained: two code paths passed different integer types, and Triton compiles a separate version for each type.</p>
         <div class="mini bars" data-bars data-max="4">
           <div class="src">compiles during serving</div>
           <div class="track"><div class="fill old" data-v="1"><i>1</i></div></div>
@@ -503,20 +530,20 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       </div>
       <div class="panel bug">
         <span class="tag">M4 · memory budget</span>
-        <h3>"Only −45 KV blocks fit"</h3>
-        <p>Free-memory checks counted PyTorch's own cached memory as used, so a second engine sized its cache to less than nothing.</p>
+        <h3 style="margin:0">"Only −45 KV blocks fit"</h3>
+        <p>The free-memory check counted memory PyTorch had cached but was not using, so a second engine in the same process sized its cache below zero.</p>
         <div class="mini bars" data-bars data-max="2600">
-          <div class="src">PyTorch's GPU memory when the test started (MiB)</div>
+          <div class="src">PyTorch's GPU memory at the time (MiB)</div>
           <div class="track"><div class="fill old" data-v="2432"><i>2,432 reserved</i></div></div>
           <div class="track"><div class="fill ember" data-v="1145"><i>1,145 in use</i></div></div>
         </div>
       </div>
       <div class="panel bug">
         <span class="tag">M6 · speculative decoding</span>
-        <h3>99% of drafts accepted, and 3–6× slower</h3>
-        <p>The first version rolled back DeltaNet state one request at a time, with its own small GPU operations. Fusing all requests into one kernel per layer turned the loss into a gain.</p>
+        <h3 style="margin:0">99% of guesses accepted, and 3–6× slower</h3>
+        <p>The first version restored DeltaNet state one request at a time with many small GPU operations, so each step cost more than the guesses saved. One fused kernel per layer for all requests fixed it.</p>
         <div class="mini bars" data-bars data-max="1200">
-          <div class="src">extra GPU launches per verify step</div>
+          <div class="src">extra GPU launches per step</div>
           <div class="track"><div class="fill old" data-v="1100"><i>~1,100</i></div></div>
           <div class="track"><div class="fill ember" data-v="36"><i>36</i></div></div>
         </div>
@@ -535,12 +562,15 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
 (() => {
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  const HUES = ["#d4500f", "#16808f", "#2f8a4c", "#7a5bd0", "#c08a12", "#b0367a", "#3b7dd8", "#8a6d3b", "#4e9a8f", "#a0522d"];
-  const canvases = [];
+  const HUES = ["#d4500f", "#16808f", "#2f8a4c", "#7a5bd0", "#c08a12", "#b0367a", "#3b7dd8", "#8a6d3b"];
+  const LETTERS = "ABCDEFGH";
+  const ease = x => (x < 0 ? 0 : x > 1 ? 1 : x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
+  const clamp01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
+  const players = [];
 
-  function makeCanvas(id, hFn) {
+  function canvasFor(id, hFn) {
     const cv = document.getElementById(id);
-    const st = { cv, ctx: cv.getContext("2d"), W: 0, H: 0, api: null };
+    const st = { cv, ctx: cv.getContext("2d"), W: 0, H: 0 };
     st.resize = () => {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = cv.clientWidth || cv.parentElement.clientWidth;
@@ -551,37 +581,71 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       st.W = w; st.H = h;
     };
     st.resize();
-    canvases.push(st);
     return st;
-  }
-  // Runs frame(t) with t = ms of visible time; frame(Infinity) draws the final state.
-  function run(el, frame) {
-    let raf = 0, on = false, last = 0, t = 0;
-    const api = { redraw: () => frame(reduce ? Infinity : t) };
-    if (reduce || !("IntersectionObserver" in window)) { frame(Infinity); return api; }
-    const loop = now => { if (!on) return; t += Math.min(250, now - last); last = now; frame(t); raf = requestAnimationFrame(loop); };
-    new IntersectionObserver(es => {
-      const v = es[0].isIntersecting;
-      if (v && !on) { on = true; last = performance.now(); raf = requestAnimationFrame(loop); }
-      else if (!v && on) { on = false; cancelAnimationFrame(raf); }
-    }, { threshold: 0.1 }).observe(el);
-    frame(0);
-    return api;
   }
   function rr(ctx, x, y, w, h, r) {
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(x, y, Math.max(0, w), h, r); else ctx.rect(x, y, Math.max(0, w), h);
   }
   function font(px, fam, weight) { return (weight || "") + " " + px + "px " + css(fam || "--mono"); }
-  let resizeT = 0;
-  window.addEventListener("resize", () => {
-    clearTimeout(resizeT);
-    resizeT = setTimeout(() => canvases.forEach(st => { st.resize(); st.api && st.api.redraw(); }), 120);
-  });
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => canvases.forEach(st => st.api && st.api.redraw()));
-  function seeded(seed) { let s = seed; return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; }; }
+  function text(ctx, s, x, y, px, color, opts) {
+    ctx.font = font(px, (opts && opts.fam) || "--mono", opts && opts.weight);
+    ctx.fillStyle = color; ctx.textAlign = (opts && opts.align) || "left"; ctx.fillText(s, x, y); ctx.textAlign = "left";
+  }
 
-  /* ---------- bars and columns: grow when scrolled into view ---------- */
+  // A narrated animation: numbered scenes with captions, play/pause and step controls.
+  // draw(scene, progress 0..1) renders; it runs only while the panel is on screen.
+  function player(boxId, scenes, draw, st) {
+    const box = document.getElementById(boxId);
+    const cap = box.querySelector(".cap"), ctl = box.querySelector(".ctl");
+    ctl.innerHTML = '<button type="button" data-a="prev" aria-label="Previous step">‹</button>' +
+      '<button type="button" data-a="play">Pause</button>' +
+      '<button type="button" data-a="next" aria-label="Next step">›</button>';
+    const starts = []; let acc = 0;
+    scenes.forEach(s => { starts.push(acc); acc += s.dur; });
+    const total = acc;
+    let t = 0, playing = !reduce, visible = false, last = 0, raf = 0, shown = -1;
+    const playBtn = ctl.querySelector('[data-a="play"]');
+    const sceneAt = tt => { for (let k = 0; k < scenes.length; k++) if (tt < starts[k] + scenes[k].dur) return k; return scenes.length - 1; };
+    function render() {
+      const i = sceneAt(t), f = clamp01((t - starts[i]) / (scenes[i].dur * 0.8));
+      if (i !== shown) { cap.innerHTML = `<b>${i + 1}/${scenes.length}</b>${scenes[i].cap}`; shown = i; }
+      draw(i, f);
+    }
+    function loop(now) {
+      if (!(playing && visible)) return;
+      t += Math.min(120, now - last); last = now;
+      if (t >= total) t = 0;
+      render(); raf = requestAnimationFrame(loop);
+    }
+    function kick() { cancelAnimationFrame(raf); if (playing && visible) { last = performance.now(); raf = requestAnimationFrame(loop); } }
+    ctl.addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      const i = sceneAt(t), n = scenes.length;
+      if (b.dataset.a === "play") playing = !playing;
+      else {
+        playing = false;
+        const j = b.dataset.a === "next" ? (i + 1) % n : (i - 1 + n) % n;
+        t = starts[j] + scenes[j].dur * 0.85;
+      }
+      playBtn.textContent = playing ? "Pause" : "Play";
+      render(); kick();
+    });
+    if (reduce) { playBtn.textContent = "Play"; t = starts[0] + scenes[0].dur * 0.85; }
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver(es => { visible = es[0].isIntersecting; kick(); }, { threshold: 0.25 }).observe(box);
+    }
+    render();
+    const api = { redraw: () => { if (st) st.resize(); shown = -1; render(); } };
+    players.push(api);
+    return api;
+  }
+  let resizeT = 0;
+  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => players.forEach(p => p.redraw()), 120); });
+  const dark = window.matchMedia("(prefers-color-scheme: dark)");
+  if (dark.addEventListener) dark.addEventListener("change", () => players.forEach(p => p.redraw()));
+
+  /* ---------- bars and columns grow when scrolled into view ---------- */
   function setBars(group, frac) {
     const max = parseFloat(group.dataset.max);
     group.querySelectorAll(".fill").forEach(f => {
@@ -589,9 +653,7 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       f.classList.toggle("in", r > 0.7);
       f.style.width = (Math.max(0.6, r * 100) * frac).toFixed(2) + "%";
     });
-    group.querySelectorAll(".colbar").forEach(c => {
-      c.style.height = (parseFloat(c.dataset.v) / max * 100 * frac).toFixed(2) + "%";
-    });
+    group.querySelectorAll(".colbar").forEach(c => { c.style.height = (parseFloat(c.dataset.v) / max * 100 * frac).toFixed(2) + "%"; });
   }
   const groups = [...document.querySelectorAll("[data-bars], [data-cols]")];
   groups.forEach(g => setBars(g, 1));
@@ -600,54 +662,92 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       entries.forEach(e => {
         if (!e.isIntersecting) return;
         io.unobserve(e.target);
-        const g = e.target, items = g.querySelectorAll(".fill, .colbar");
+        const g = e.target, items = g.querySelectorAll(".fill, .colbar"), cols = g.dataset.cols !== undefined;
         items.forEach(f => { f.style.transition = "none"; });
-        setBars(g, 0.03);
-        g.offsetWidth;
-        items.forEach((f, i) => { f.style.transition = ""; f.style.transitionDelay = (i * (g.dataset.cols !== undefined ? 380 : 120)) + "ms"; });
+        setBars(g, 0.03); g.offsetWidth;
+        items.forEach((f, i) => { f.style.transition = ""; f.style.transitionDelay = (i * (cols ? 420 : 120)) + "ms"; });
         requestAnimationFrame(() => setBars(g, 1));
       });
     }, { threshold: 0.35 });
     groups.forEach(g => io.observe(g));
   }
 
-  /* ---------- M1: a token through 28 layers ---------- */
+  /* ---------- M1: how one token is produced ---------- */
   {
-    const st = makeCanvas("cv-layers", w => (w < 600 ? 186 : 140));
-    const words = "The capital of France is Paris . It is known for the Eiffel Tower and its museums .".split(" ");
-    st.api = run(st.cv, t => {
+    const st = canvasFor("cv-token", w => (w < 600 ? 310 : 270));
+    const prompt = ["The", "capital", "of", "France", "is"], ids = [785, 6722, 315, 9625, 374];
+    const cands = [["Paris", 1], ["a", 0.3], ["the", 0.22], ["located", 0.14]];
+    const scenes = [
+      { dur: 3800, cap: "The prompt is split into <i>tokens</i>, the pieces of text the model works with. Each token is a number." },
+      { dur: 4200, cap: "The tokens pass through the model's 28 layers. Each layer lets a token take in information from the tokens before it." },
+      { dur: 4200, cap: "The last layer gives every possible next token a score: 151,936 of them. The top score wins." },
+      { dur: 3600, cap: "The winner is added to the text, and the same loop runs again for the next token. This loop is <i>decoding</i>." },
+      { dur: 5000, cap: "Hugging Face's reference code, run on the same weights, gives exactly the same scores. Ember matches it on all 50 test prompts." },
+    ];
+    function draw(i, f) {
       const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
-      const fin = !isFinite(t);
-      const L = 28, rows = W < 600 ? 2 : 1, per = L / rows, gap = 4, bh = 36;
-      const bw = (W - gap * (per - 1)) / per;
-      const PASS = 1000, cycle = words.length + 4;
-      const k = fin ? words.length : Math.floor(t / PASS) % cycle;
-      const pos = fin ? -99 : ((t % PASS) / PASS) * (L + 5) - 2;
-      const nOut = Math.min(words.length, k);
-      const line = css("--line2"), ember = css("--ember"), muted = css("--muted"), ink = css("--ink");
-      ctx.font = font(12); ctx.fillStyle = muted;
-      ctx.fillText("token in  →  28 transformer layers  →  next token", 0, 12);
-      for (let i = 0; i < L; i++) {
-        const r = Math.floor(i / per), c = i % per;
-        const x = c * (bw + gap), y = 22 + r * (bh + 8);
-        ctx.fillStyle = line; rr(ctx, x, y, bw, bh, 3); ctx.fill();
-        const d = pos - i;
-        const a = d >= 0 && d < 4 && k < words.length ? 1 - d / 4 : 0;
-        if (a > 0) { ctx.globalAlpha = a; ctx.fillStyle = ember; rr(ctx, x, y, bw, bh, 3); ctx.fill(); ctx.globalAlpha = 1; }
+      const ink = css("--ink"), muted = css("--muted"), line = css("--line2"), ember = css("--ember"), old = css("--old"), good = css("--good"), card = css("--card");
+      const fs = W < 460 ? 12 : 14, pad = W < 460 ? 12 : 18;
+      // token row
+      ctx.font = font(fs);
+      let x = 0; const boxes = [];
+      const nTok = i === 0 ? Math.ceil(f * prompt.length + 0.001) : prompt.length;
+      prompt.forEach(w => { const bw = ctx.measureText(w).width + pad; boxes.push([x, bw]); x += bw + 6; });
+      const parisW = ctx.measureText("Paris").width + pad;
+      for (let k = 0; k < Math.min(nTok, prompt.length); k++) {
+        const [bx, bw] = boxes[k];
+        ctx.strokeStyle = ink; ctx.lineWidth = 1.2; rr(ctx, bx + 0.5, 4.5, bw, 28, 4); ctx.stroke();
+        text(ctx, prompt[k], bx + pad / 2, 23, fs, ink);
+        text(ctx, String(ids[k]), bx + bw / 2, 46, 11, muted, { align: "center" });
       }
-      const y0 = 22 + rows * (bh + 8) + 24;
-      const labW = W < 500 ? 104 : 128;
-      const text = words.slice(0, nOut).join(" ").replace(/ ([.,])/g, "$1");
-      ["Ember", "Hugging Face"].forEach((s, j) => {
-        const y = y0 + j * 26;
-        ctx.font = font(13); ctx.fillStyle = muted; ctx.fillText(s, 0, y);
-        ctx.fillStyle = ink;
-        let shown = text; const maxw = W - labW - 96;
-        while (shown && ctx.measureText(shown).width > maxw) shown = shown.slice(1);
-        ctx.fillText(shown, labW, y);
-      });
-      if (nOut > 0) { ctx.fillStyle = css("--good"); ctx.font = font(13, "--body", 600); ctx.fillText("✓ identical", W - 84, y0 + 13); }
-    });
+      // layers
+      const L = 28, rows = W < 600 ? 2 : 1, per = L / rows, gap = 4, bh = 30, ly = 72;
+      const bw = (W - gap * (per - 1)) / per;
+      text(ctx, "28 layers", 0, ly - 8, 11, muted);
+      const pos = i === 1 ? f * (L + 6) - 3 : -99;
+      for (let k = 0; k < L; k++) {
+        const r = Math.floor(k / per), c = k % per, lx = c * (bw + gap), yy = ly + r * (bh + 6);
+        ctx.fillStyle = line; rr(ctx, lx, yy, bw, bh, 3); ctx.fill();
+        const d = pos - k;
+        const a = d >= 0 && d < 5 ? 1 - d / 5 : 0;
+        if (a > 0) { ctx.globalAlpha = a; ctx.fillStyle = ember; rr(ctx, lx, yy, bw, bh, 3); ctx.fill(); ctx.globalAlpha = 1; }
+      }
+      // scores
+      const sy = ly + rows * (bh + 6) + 26;
+      if (i >= 2) {
+        const both = i === 4;
+        const colW = both ? (W - 16) / 2 : Math.min(W, 520);
+        const cols = both ? [["Ember", 0], ["Hugging Face", colW + 16]] : [["scores for the next token", 0]];
+        cols.forEach(([title, cx]) => {
+          text(ctx, title, cx, sy, 11, muted);
+          cands.forEach(([w, s], k) => {
+            const yy = sy + 10 + k * 22, labW = 66, maxW = colW - labW - 10;
+            const grow = i === 2 ? ease(f * 1.4 - k * 0.12) : 1;
+            text(ctx, w, cx, yy + 13, 13, k === 0 ? ink : muted);
+            ctx.fillStyle = k === 0 ? ember : old;
+            if (i === 3 && k === 0) ctx.globalAlpha = 1 - ease(f) * 0.6;
+            ctx.fillRect(cx + labW, yy + 2, maxW * s * grow, 14);
+            ctx.globalAlpha = 1;
+          });
+        });
+        if (both) {
+          ctx.globalAlpha = ease(f * 2);
+          const by = sy + 102;
+          ctx.fillStyle = card; rr(ctx, W / 2 - 62, by, 124, 26, 13); ctx.fill();
+          ctx.strokeStyle = good; ctx.lineWidth = 1.5; rr(ctx, W / 2 - 62, by, 124, 26, 13); ctx.stroke();
+          text(ctx, "✓ identical", W / 2, by + 18, 13, good, { align: "center", fam: "--body", weight: 600 });
+          ctx.globalAlpha = 1;
+        }
+      }
+      // the winning token moves from the scores to the end of the text
+      if (i >= 3) {
+        const p = i === 3 ? ease(f * 1.3) : 1;
+        const px = x * p, py = sy + 10 + (4 - (sy + 10)) * p;
+        ctx.fillStyle = ember; rr(ctx, px, py, parisW, 28, 4); ctx.fill();
+        text(ctx, "Paris", px + pad / 2, py + 19, fs, "#fff");
+      }
+    }
+    player("a-token", scenes, draw, st);
   }
 
   /* exactness grid */
@@ -662,137 +762,156 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
 
   /* ---------- M2 -> M3: static vs continuous batching ---------- */
   {
-    const st = makeCanvas("sim", w => (w >= 640 ? 290 : 540));
-    const SLOTS = 8, TICK = 90;
-    function makeSim(mode) {
-      const rand = seeded(7), arrivals = []; let t = 2;
-      for (let id = 0; id < 400; id++) { t += 1 + Math.floor(rand() * 5); arrivals.push({ at: t, len: 6 + Math.floor(Math.pow(rand(), 2) * 46) }); }
-      return { mode, slots: Array(SLOTS).fill(null), queue: [], done: 0, waitSum: 0, waitN: 0, next: 0, arrivals, tick: 0 };
-    }
-    function stepSim(s) {
-      s.tick++;
-      while (s.next < s.arrivals.length && s.arrivals[s.next].at <= s.tick) { s.queue.push({ ...s.arrivals[s.next], left: 0 }); s.next++; }
-      s.slots.forEach((r, i) => { if (r) { r.left--; if (r.left <= 0) { s.slots[i] = null; s.done++; } } });
-      const admit = i => { const r = s.queue.shift(); r.left = r.len; s.waitSum += s.tick - r.at; s.waitN++; s.slots[i] = r; };
-      if (s.mode === "continuous") s.slots.forEach((r, i) => { if (!r && s.queue.length) admit(i); });
-      else if (s.slots.every(r => !r)) for (let i = 0; i < SLOTS && s.queue.length; i++) admit(i);
-    }
-    let sims = null, ticks = 0;
-    const reset = () => { sims = [makeSim("static"), makeSim("continuous")]; for (let i = 0; i < 120; i++) sims.forEach(stepSim); ticks = 0; };
-    reset();
-    st.api = run(st.cv, t => {
-      const target = isFinite(t) ? Math.floor(t / TICK) : 0;
-      while (ticks < target) { ticks++; sims.forEach(stepSim); if (sims[0].tick > 900) { reset(); break; } }
-      const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
-      const ink = css("--ink"), muted = css("--muted"), line = css("--line2"), ember = css("--ember"), old = css("--old");
-      const side = W >= 640, pw = side ? W / 2 - 14 : W, ph = side ? H : H / 2;
-      sims.forEach((s, k) => {
-        const x0 = side ? k * (W / 2) + (k ? 14 : 0) : 0, y0 = side ? 0 : k * ph, w = pw;
-        ctx.fillStyle = ink; ctx.font = font(15, "--body", 600);
-        ctx.fillText(s.mode === "static" ? "Static batching (M2)" : "Continuous batching (M3)", x0, y0 + 18);
-        const rowH = 20, top = y0 + 32;
-        for (let i = 0; i < SLOTS; i++) {
-          const y = top + i * (rowH + 6);
-          ctx.fillStyle = line; ctx.fillRect(x0, y, w, rowH);
-          const r = s.slots[i];
-          if (r) {
-            ctx.fillStyle = s.mode === "static" ? old : ember;
-            ctx.globalAlpha = 0.35; ctx.fillRect(x0, y, w * Math.min(1, r.len / 52), rowH);
-            ctx.globalAlpha = 1; ctx.fillRect(x0, y, w * Math.min(1, (r.len - r.left) / 52), rowH);
-          } else { ctx.fillStyle = muted; ctx.font = font(11); ctx.fillText("idle", x0 + 6, y + 14); }
+    const st = canvasFor("cv-batch", () => 336);
+    const LEN = [6, 9, 3, 12, 5, 8, 4, 7];
+    // [slot, request, start step, end step]
+    const STATIC = [[0, 0, 0, 6], [1, 1, 0, 9], [2, 2, 0, 3], [3, 3, 0, 12], [0, 4, 12, 17], [1, 5, 12, 20], [2, 6, 12, 16], [3, 7, 12, 19]];
+    const CONT = [[0, 0, 0, 6], [1, 1, 0, 9], [2, 2, 0, 3], [3, 3, 0, 12], [2, 4, 3, 8], [0, 5, 6, 14], [2, 6, 8, 12], [1, 7, 9, 16]];
+    const T = 20;
+    const scenes = [
+      { dur: 4200, cap: "Four slots and eight requests, A to H. The number next to each letter is how many tokens its answer needs." },
+      { dur: 4600, cap: "<b style='background:var(--old)'>M2</b> Static batching: A–D start together. C finishes after 3 steps, but its slot stays empty, because a new batch starts only when all four are done." },
+      { dur: 4600, cap: "E–H start only after D, the longest, finishes at step 12. The red areas are slots doing nothing." },
+      { dur: 5200, cap: "<b>M3</b> Continuous batching: when C finishes at step 3, E takes its slot at the next step. Every slot that frees up is refilled right away." },
+      { dur: 5600, cap: "Same eight requests: all done at step 16 instead of 20, and E–H wait 6.5 steps on average instead of 12." },
+    ];
+    const LAB = 52, ROWH = 20, GAP = 5;
+    function panel(y, title, sched, cursor, opts) {
+      const { ctx, W } = st;
+      const ink = css("--ink"), muted = css("--muted"), line = css("--line"), bad = css("--bad");
+      const scale = (W - LAB - 6) / T;
+      text(ctx, title, 0, y + 13, 14, ink, { fam: "--body", weight: 600 });
+      const top = y + 22;
+      for (let s = 0; s < 4; s++) {
+        const yy = top + s * (ROWH + GAP);
+        text(ctx, "slot " + (s + 1), 0, yy + 14, 11, muted);
+        ctx.fillStyle = line; ctx.fillRect(LAB, yy, W - LAB - 6, ROWH);
+      }
+      if (cursor <= 0) return;
+      if (opts.idle) {
+        for (let s = 0; s < 4; s++) {
+          const yy = top + s * (ROWH + GAP);
+          const busy = sched.filter(q => q[0] === s).sort((a, b) => a[2] - b[2]);
+          let tt = 0;
+          busy.concat([[s, -1, opts.end, opts.end]]).forEach(q => {
+            const a = tt, b = Math.min(q[2], cursor);
+            if (b > a) { ctx.fillStyle = bad; ctx.globalAlpha = 0.2; ctx.fillRect(LAB + a * scale, yy, (b - a) * scale, ROWH); ctx.globalAlpha = 1; }
+            tt = Math.max(tt, q[3]);
+          });
         }
-        const qy = top + SLOTS * (rowH + 6) + 12;
-        ctx.fillStyle = muted; ctx.font = font(12);
-        ctx.fillText("waiting " + s.queue.length, x0, qy + 10);
-        const shown = Math.min(s.queue.length, Math.floor((w - 100) / 11));
-        for (let j = 0; j < shown; j++) { ctx.fillStyle = s.mode === "static" ? old : ember; ctx.beginPath(); ctx.arc(x0 + 96 + j * 11, qy + 6, 4, 0, Math.PI * 2); ctx.fill(); }
-        const avgWait = s.waitN ? (s.waitSum / s.waitN).toFixed(1) : "0.0";
-        ctx.fillStyle = ink; ctx.fillText("finished " + s.done + " · mean wait " + avgWait + " steps", x0, qy + 32);
+      }
+      sched.forEach(([s, r, a, b]) => {
+        if (a >= cursor) return;
+        const yy = top + s * (ROWH + GAP), w = (Math.min(b, cursor) - a) * scale;
+        ctx.fillStyle = HUES[r]; rr(ctx, LAB + a * scale + 1, yy, w - 2, ROWH, 3); ctx.fill();
+        if (w > 16) text(ctx, LETTERS[r], LAB + a * scale + 7, yy + 14, 12, "#fff", { weight: 500 });
       });
-    });
-    st.cv.addEventListener("click", () => { reset(); });
+      const waiting = sched.filter(q => q[2] >= cursor).map(q => q[1]);
+      const qy = top + 4 * (ROWH + GAP) + 12;
+      text(ctx, "waiting: " + (waiting.length ? waiting.map(r => LETTERS[r]).join(" ") : "none"), LAB, qy, 12, muted);
+      if (opts.summary) text(ctx, opts.summary, W - 6, qy, 12, ink, { align: "right", weight: 500 });
+      if (cursor < T) { ctx.fillStyle = ink; ctx.fillRect(LAB + cursor * scale, top - 4, 1.5, 4 * (ROWH + GAP) + 2); }
+    }
+    function draw(i, f) {
+      const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
+      const muted = css("--muted");
+      ctx.font = font(12);
+      let x = 0;
+      LEN.forEach((n, r) => {
+        const s = LETTERS[r] + " " + n, w = ctx.measureText(s).width + 14;
+        if (x + w > W) return;
+        ctx.fillStyle = HUES[r]; rr(ctx, x, 0, w, 20, 10); ctx.fill();
+        text(ctx, s, x + 7, 14, 12, "#fff");
+        x += w + 6;
+      });
+      const sc = i === 1 ? 12 * f : i === 2 ? 12 + 8 * f : i > 2 ? 20 : 0;
+      const cc = i === 3 ? 16 * f : i >= 4 ? 16 : 0;
+      const small = W < 520;
+      panel(34, "Static batching (M2)", STATIC, sc, { idle: i >= 2, end: 20, summary: i >= 4 ? (small ? "done: step 20" : "done at step 20 · E–H wait 12") : "" });
+      panel(178, "Continuous batching (M3)", CONT, cc, { idle: i >= 4, end: 16, summary: i >= 4 ? (small ? "done: step 16" : "done at step 16 · E–H wait 6.5") : "" });
+      const scale = (W - LAB - 6) / T;
+      text(ctx, "step", 0, H - 2, 10, muted);
+      for (let k = 0; k <= T; k += 4) text(ctx, String(k), LAB + k * scale, H - 2, 10, muted, { align: "center" });
+    }
+    player("a-batch", scenes, draw, st);
   }
 
-  /* ---------- M2 -> M3: reserved vs paged KV memory ---------- */
+  /* ---------- M2 -> M3: reserved vs paged KV cache ---------- */
   {
-    const st = makeCanvas("cv-kv", w => (w >= 640 ? 250 : 470));
-    const SLOTS = 6, MAXLEN = 48, BT = 4, NB = SLOTS * MAXLEN / BT, TICK = 170;
-    function gen(seed) { const r = seeded(seed); let id = 0; return () => ({ id: id++, len: 0, target: 6 + Math.floor(r() * 34) }); }
-    function makeState() {
-      const g1 = gen(11), g2 = gen(11), pick = seeded(5);
-      const L = { slots: Array(SLOTS).fill(null), next: g1 };
-      const P = { blocks: Array(NB).fill(-1), run: [], next: g2, pend: g2(), pick };
-      return { L, P };
-    }
-    function stepState(s) {
-      const L = s.L;
-      L.slots.forEach((r, i) => { if (r) { r.len++; if (r.len >= r.target) L.slots[i] = null; } });
-      L.slots.forEach((r, i) => { if (!r) L.slots[i] = L.next(); });
-      const P = s.P;
-      P.run.forEach(r => {
-        r.len++;
-        if (r.len > r.blocks.length * BT) {
-          const free = []; P.blocks.forEach((o, i) => { if (o < 0) free.push(i); });
-          const b = free[Math.floor(P.pick() * free.length)];
-          P.blocks[b] = r.id; r.blocks.push(b);
-        }
+    const st = canvasFor("cv-kv", w => (w < 640 ? 350 : 196));
+    const LEN = [5, 7, 4, 9, 6, 8, 5, 7];
+    const ROW = 16, BT = 4;
+    // where each new block lands: blocks need not be next to each other
+    const SPOTS = [5, 12, 0, 9, 14, 3, 7, 10, 1, 15, 6, 11, 2, 13, 4, 8];
+    const alloc = []; // [request, block, first token stored in it]
+    {
+      let next = 0;
+      [[0, 1, 2, 3], [4, 5, 6, 7]].forEach(grp => {
+        for (let tk = 1; tk <= 9; tk++) grp.forEach(r => { if (tk <= LEN[r] && (tk - 1) % BT === 0) alloc.push([r, SPOTS[next++], tk]); });
       });
-      P.run = P.run.filter(r => { if (r.len >= r.target) { r.blocks.forEach(b => { P.blocks[b] = -1; }); return false; } return true; });
-      const need = r => Math.ceil(r.target / BT);
-      let used = P.run.reduce((a, r) => a + need(r), 0);
-      while (used + need(P.pend) <= NB) { P.run.push({ ...P.pend, blocks: [] }); used += need(P.pend); P.pend = P.next(); }
     }
-    let S = makeState(), ticks = 0;
-    for (let i = 0; i < 40; i++) stepState(S);
-    st.api = run(st.cv, t => {
-      const target = isFinite(t) ? Math.floor(t / TICK) : 0;
-      while (ticks < target) { ticks++; stepState(S); }
+    const scenes = [
+      { dur: 4200, cap: "Both sides have the same memory: 64 slots, each holding one token's keys and values." },
+      { dur: 4400, cap: "<b style='background:var(--old)'>M2</b> reserves room for the longest allowed answer (16 tokens here) for every request, before it has produced anything." },
+      { dur: 4600, cap: "Most answers are shorter, so most reserved slots stay empty. Four requests fill the memory, and the other four have to wait." },
+      { dur: 5000, cap: "<b>M3</b> splits memory into blocks of 4 slots and gives a request a new block only when its last one is full. Blocks can be anywhere." },
+      { dur: 5600, cap: "Only the last block of each request is partly empty, so all eight requests fit in the same memory." },
+    ];
+    function draw(i, f) {
       const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
-      const ink = css("--ink"), muted = css("--muted"), line = css("--line2");
-      const side = W >= 640, pw = side ? W / 2 - 16 : W, ph = side ? H : H / 2;
-      // left: reserved
-      {
-        const x0 = 0, y0 = 0, L = S.L;
-        ctx.fillStyle = ink; ctx.font = font(15, "--body", 600); ctx.fillText("Reserved up front (M2)", x0, y0 + 18);
-        const rowH = 22, top = y0 + 34;
-        let realT = 0;
-        L.slots.forEach((r, i) => {
-          const y = top + i * (rowH + 6), hue = HUES[r.id % HUES.length];
-          ctx.fillStyle = line; ctx.fillRect(x0, y, pw, rowH);
-          ctx.globalAlpha = 0.22; ctx.fillStyle = hue; ctx.fillRect(x0, y, pw, rowH);
-          ctx.globalAlpha = 1; ctx.fillRect(x0, y, pw * r.len / MAXLEN, rowH);
-          realT += r.len;
-        });
-        const yb = top + SLOTS * (rowH + 6) + 14;
-        ctx.font = font(12); ctx.fillStyle = muted;
-        ctx.fillText("running " + SLOTS + " · memory holding real tokens " + Math.round(realT / (SLOTS * MAXLEN) * 100) + "%", x0, yb);
-      }
-      // right: paged
-      {
-        const x0 = side ? W / 2 + 16 : 0, y0 = side ? 0 : ph, P = S.P;
-        ctx.fillStyle = ink; ctx.font = font(15, "--body", 600); ctx.fillText("Paged blocks (M3)", x0, y0 + 18);
-        const cols = 12, rows = NB / cols, gap = 3, top = y0 + 34, gh = SLOTS * 28 - 6;
-        const bw = (pw - gap * (cols - 1)) / cols, bh = (gh - gap * (rows - 1)) / rows;
-        const owner = {}; P.run.forEach(r => { owner[r.id] = r; });
-        let realT = 0, alloc = 0;
-        for (let i = 0; i < NB; i++) {
-          const x = x0 + (i % cols) * (bw + gap), y = top + Math.floor(i / cols) * (bh + gap);
-          const o = P.blocks[i];
-          ctx.strokeStyle = line; ctx.lineWidth = 1;
-          if (o < 0) { rr(ctx, x + 0.5, y + 0.5, bw - 1, bh - 1, 2); ctx.stroke(); continue; }
-          const r = owner[o]; if (!r) continue;
-          alloc++;
-          const k = r.blocks.indexOf(i), filled = Math.min(BT, Math.max(0, r.len - k * BT));
-          realT += filled;
-          const hue = HUES[o % HUES.length];
-          ctx.globalAlpha = 0.22; ctx.fillStyle = hue; rr(ctx, x, y, bw, bh, 2); ctx.fill();
-          ctx.globalAlpha = 1; rr(ctx, x, y, bw * filled / BT, bh, 2); ctx.fill();
+      const ink = css("--ink"), muted = css("--muted"), line = css("--line2"), bad = css("--bad");
+      const side = W >= 640, pw = side ? (W - 32) / 2 : W;
+      const gap = 3, cw = (pw - gap * (ROW - 1)) / ROW, ch = 22, top = 26;
+      const cell = (x0, k) => [x0 + (k % ROW) * (cw + gap), top + Math.floor(k / ROW) * (ch + 6)];
+      const yb = top + 4 * (ch + 6) + 14;
+      // left: reserve the maximum
+      text(ctx, "M2: reserve the maximum", 0, 14, 14, ink, { fam: "--body", weight: 600 });
+      for (let k = 0; k < 64; k++) { const [x, y] = cell(0, k); ctx.strokeStyle = line; ctx.lineWidth = 1; rr(ctx, x + 0.5, y + 0.5, cw - 1, ch - 1, 2); ctx.stroke(); }
+      if (i >= 1) {
+        for (let r = 0; r < 4; r++) {
+          const res = i === 1 ? ease(f * 1.3 - r * 0.15) : 1;
+          const used = i === 2 ? Math.round(LEN[r] * ease(f * 1.2)) : i > 2 ? LEN[r] : 0;
+          for (let c = 0; c < ROW; c++) {
+            const [x, y] = cell(0, r * ROW + c);
+            if (c < ROW * res) { ctx.fillStyle = HUES[r]; ctx.globalAlpha = 0.2; rr(ctx, x, y, cw, ch, 2); ctx.fill(); ctx.globalAlpha = 1; }
+            if (c < used) { ctx.fillStyle = HUES[r]; rr(ctx, x, y, cw, ch, 2); ctx.fill(); }
+          }
+          if (res > 0.2) { const [x, y] = cell(0, r * ROW); text(ctx, LETTERS[r], x + cw / 2, y + 15, 12, used ? "#fff" : ink, { align: "center", weight: 500 }); }
         }
-        const yb = top + gh + 20;
-        ctx.font = font(12); ctx.fillStyle = muted;
-        ctx.fillText("running " + P.run.length + " · memory holding real tokens " + (alloc ? Math.round(realT / (alloc * BT) * 100) : 100) + "%", x0, yb);
       }
-    });
+      if (i >= 2) {
+        const used = i === 2 ? Math.round(25 * ease(f * 1.2)) : 25;
+        text(ctx, "4 requests · " + used + " of 64 slots hold tokens", 0, yb, 12, muted);
+        if (i > 2 || f > 0.6) text(ctx, "E, F, G, H: no room", 0, yb + 18, 12, bad, { weight: 500 });
+      }
+      // right: blocks on demand
+      const x0 = side ? pw + 32 : 0;
+      ctx.save(); ctx.translate(0, side ? 0 : 200);
+      text(ctx, "M3: blocks of 4, on demand", x0, 14, 14, ink, { fam: "--body", weight: 600 });
+      for (let b = 0; b < 16; b++) {
+        for (let c = 0; c < BT; c++) { const [x, y] = cell(x0, b * BT + c); ctx.strokeStyle = line; ctx.lineWidth = 1; rr(ctx, x + 0.5, y + 0.5, cw - 1, ch - 1, 2); ctx.stroke(); }
+        const [bx, by] = cell(x0, b * BT);
+        ctx.strokeStyle = muted; rr(ctx, bx - 1, by - 1, BT * (cw + gap) - gap + 2, ch + 2, 3); ctx.stroke();
+      }
+      if (i >= 3) {
+        const tokOf = r => (r < 4 ? (i === 3 ? Math.min(LEN[r], Math.ceil(f * 9.2)) : LEN[r]) : (i >= 4 ? Math.min(LEN[r], Math.ceil(f * 9.2)) : 0));
+        let usedTok = 0, reqs = 0;
+        for (let r = 0; r < 8; r++) { const n = tokOf(r); usedTok += n; if (n > 0) reqs++; }
+        alloc.forEach(([r, b, tk]) => {
+          const n = tokOf(r); if (n < tk) return;
+          const inBlock = Math.min(BT, n - (tk - 1));
+          for (let c = 0; c < BT; c++) {
+            const [x, y] = cell(x0, b * BT + c);
+            ctx.fillStyle = HUES[r]; ctx.globalAlpha = c < inBlock ? 1 : 0.2; rr(ctx, x, y, cw, ch, 2); ctx.fill(); ctx.globalAlpha = 1;
+          }
+          const [x, y] = cell(x0, b * BT);
+          text(ctx, LETTERS[r], x + cw / 2, y + 15, 12, "#fff", { align: "center", weight: 500 });
+        });
+        text(ctx, reqs + " requests · " + usedTok + " of 64 slots hold tokens", x0, yb, 12, muted);
+      }
+      ctx.restore();
+    }
+    player("a-kv", scenes, draw, st);
   }
 
   /* ---------- M3.5: memory bar ---------- */
@@ -817,60 +936,64 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
     if (!reduce && "IntersectionObserver" in window) {
       new IntersectionObserver(es => {
         clearInterval(timer);
-        if (es[0].isIntersecting && auto) { timer = setInterval(() => show(1 - cur), 2600); setTimeout(() => auto && show(1), 500); }
+        if (es[0].isIntersecting && auto) timer = setInterval(() => show(1 - cur), 3000);
       }, { threshold: 0.4 }).observe(panel);
-    } else show(1);
+    }
   }
 
-  /* ---------- M4: kernel launches vs one CUDA graph ---------- */
+  /* ---------- M4: launches vs one CUDA graph ---------- */
   {
-    const st = makeCanvas("cv-launch", w => (w < 600 ? 214 : 196));
-    const N = 22, LAUNCH = 1, KER = 0.22, LW = 0.62;
-    const before = { cpu: [], gpu: [], total: N * LAUNCH + 0.4 };
-    for (let i = 0; i < N; i++) { before.cpu.push([i * LAUNCH, LW]); before.gpu.push([i * LAUNCH + LW + 0.04, KER]); }
+    const st = canvasFor("cv-launch", () => 196);
+    const N = 18, LAUNCH = 1, KER = 0.23, LW = 0.66;
+    const before = { cpu: [], gpu: [], total: N * LAUNCH + 0.3 };
+    for (let k = 0; k < N; k++) { before.cpu.push([k * LAUNCH, LW]); before.gpu.push([k * LAUNCH + LW + 0.04, KER]); }
     const after = { cpu: [[0, LW]], gpu: [], total: LW + 0.08 + N * KER };
-    for (let i = 0; i < N; i++) after.gpu.push([LW + 0.08 + i * KER, KER - 0.02]);
-    st.api = run(st.cv, t => {
-      const { ctx, W } = st; ctx.clearRect(0, 0, W, st.H);
-      const PLAY = 3400, HOLD = 1600;
-      const p = !isFinite(t) ? 1e9 : Math.min(before.total, ((t % (PLAY + HOLD)) / PLAY) * before.total);
-      const lab = W < 600 ? 40 : 48, scale = (W - lab) / before.total;
-      const muted = css("--muted"), ink = css("--ink"), line = css("--line"), ember = css("--ember"), cool = css("--cool");
-      const panel = (y, title, ev, stepLabel, note) => {
-        ctx.font = font(14, "--body", 600); ctx.fillStyle = ink; ctx.fillText(title, 0, y + 14);
-        ctx.font = font(12); ctx.fillStyle = muted;
-        if (W >= 600) { const tw = ctx.measureText(note).width; ctx.fillText(note, W - tw, y + 14); }
-        const lanes = [["CPU", y + 26, ev.cpu, cool], ["GPU", y + 50, ev.gpu, ember]];
-        lanes.forEach(([name, ly, list, col]) => {
-          ctx.fillStyle = muted; ctx.font = font(11); ctx.fillText(name, 0, ly + 12);
-          ctx.fillStyle = line; ctx.fillRect(lab, ly, W - lab, 16);
+    for (let k = 0; k < N; k++) after.gpu.push([LW + 0.08 + k * KER, KER - 0.025]);
+    const scenes = [
+      { dur: 4200, cap: "One decode step is about 1,900 small GPU operations. Here are 18 of them, on two timelines: the CPU running Python, and the GPU." },
+      { dur: 6000, cap: "Before M4, Python launched each operation separately. Each launch took longer than the operation itself, so the GPU sat idle (gray) between operations." },
+      { dur: 6000, cap: "A CUDA graph records the whole step once. Each step after that is one launch, and the GPU runs the operations back to back." },
+      { dur: 5600, cap: "Same operations, no waiting: one request's decode step went from 69 ms to 16 ms." },
+    ];
+    function draw(i, f) {
+      const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
+      const muted = css("--muted"), ink = css("--ink"), line = css("--line2"), ember = css("--ember"), cool = css("--cool");
+      const lab = 40, scale = (W - lab - 4) / before.total;
+      const pB = i === 0 ? 0 : i === 1 ? ease(f) * before.total : 1e9;
+      const pA = i < 2 ? 0 : i === 2 ? ease(f) * after.total : 1e9;
+      const one = (y, title, ev, p, label) => {
+        text(ctx, title, 0, y + 13, 14, ink, { fam: "--body", weight: 600 });
+        [["CPU", y + 24, ev.cpu, cool], ["GPU", y + 48, ev.gpu, ember]].forEach(([name, ly, list, col]) => {
+          text(ctx, name, 0, ly + 13, 11, muted);
+          ctx.fillStyle = line; ctx.fillRect(lab, ly, W - lab - 4, 18);
           ctx.fillStyle = col;
-          list.forEach(([s, d]) => { if (s >= p) return; const w = Math.min(d, p - s); ctx.fillRect(lab + s * scale, ly + 2, Math.max(1, w * scale), 12); });
+          list.forEach(([s, d]) => { if (s >= p) return; ctx.fillRect(lab + s * scale, ly + 2, Math.max(1, Math.min(d, p - s) * scale), 14); });
         });
-        if (p >= ev.total) {
+        if (i === 3) {
           const x1 = lab + ev.total * scale, yb = y + 74;
           ctx.strokeStyle = ink; ctx.lineWidth = 1; ctx.beginPath();
           ctx.moveTo(lab, yb - 4); ctx.lineTo(lab, yb); ctx.lineTo(x1, yb); ctx.lineTo(x1, yb - 4); ctx.stroke();
-          ctx.fillStyle = ink; ctx.font = font(12, "--mono", 500);
-          const tw = ctx.measureText(stepLabel).width;
-          if (x1 + 8 + tw <= W) ctx.fillText(stepLabel, x1 + 8, yb + 4); else ctx.fillText(stepLabel, x1 - tw, yb + 15);
+          ctx.font = font(12, "--mono", 500);
+          const tw = ctx.measureText(label).width;
+          if (x1 + 8 + tw <= W) text(ctx, label, x1 + 8, yb + 4, 12, ink, { weight: 500 });
+          else text(ctx, label, x1 - tw, yb + 15, 12, ink, { weight: 500 });
         }
       };
-      panel(0, "Before: Python launches every kernel", before, "69 ms per step", "~1,900 launches per step");
-      panel(W < 600 ? 106 : 98, "After: one CUDA graph replay", after, "16 ms per step", "1 launch per step");
-      if (W < 600) { ctx.font = font(11); ctx.fillStyle = muted; ctx.fillText("~1,900 launches per step → 1", 0, st.H - 4); }
-    });
+      one(0, W < 520 ? "Before: one launch per operation" : "Before: Python launches every operation", before, pB, "69 ms per step");
+      one(98, W < 520 ? "After: one CUDA graph" : "After: one CUDA graph launch per step", after, pA, "16 ms per step");
+    }
+    player("a-launch", scenes, draw, st);
   }
 
   /* M4: decode-step stepper */
   {
     const shapes = ["1 × 128", "8 × 400", "13 × 400"];
     const stages = [
-      { name: "Before M4", v: [69.1, 88.6, 87.7], note: "The GPU sat idle 13–68% of each step, waiting for Python to launch the next kernel." },
-      { name: "+ attention kernel", v: [74.3, 79.3, 84.0], note: "A paged-attention Triton kernel: 2.4–7.9× less GPU time for attention, but launches still dominate the step." },
-      { name: "+ CUDA graphs", v: [15.7, 56.1, 75.9], note: "The step is recorded once and replayed: launch overhead gone. One request got 4.4× faster; bigger batches now hit real GPU limits." },
-      { name: "+ K-major matmuls", v: [16.2, 35.8, 47.7], note: "Weights stored transposed, so each thread reads contiguous memory, with tile sizes tuned per batch size." },
-      { name: "+ fused DeltaNet", v: [14.0, 21.9, 26.0], note: "One kernel reads and writes each DeltaNet state once, in place, instead of ~10 passes through memory." },
+      { name: "Before M4", v: [69.1, 88.6, 87.7], note: "The GPU was idle 13–68% of each step, waiting for Python to launch the next operation." },
+      { name: "+ attention kernel", v: [74.3, 79.3, 84.0], note: "A paged-attention Triton kernel cut attention's GPU time 2.4–7.9×, but the launches still set the pace." },
+      { name: "+ CUDA graphs", v: [15.7, 56.1, 75.9], note: "One launch per step. A single request got 4.4× faster; larger batches are now limited by the GPU itself." },
+      { name: "+ K-major matmuls", v: [16.2, 35.8, 47.7], note: "Weights stored transposed, so each thread reads memory in order, with tile sizes picked per batch size." },
+      { name: "+ fused DeltaNet", v: [14.0, 21.9, 26.0], note: "One kernel reads and writes each DeltaNet state once, instead of about ten passes through memory." },
     ];
     const MAX = 100;
     const stepsEl = document.getElementById("steps"), barsEl = document.getElementById("stepbars"), noteEl = document.getElementById("stepnote");
@@ -882,6 +1005,8 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       barsEl.appendChild(row);
       return row.querySelector(".fill");
     });
+    let timer = 0;
+    const stopPlay = () => { clearInterval(timer); timer = 0; };
     const btns = stages.map((s, k) => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = s.name;
       b.addEventListener("click", () => { stopPlay(); showStage(k); });
@@ -897,9 +1022,7 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
         f.classList.toggle("old", k === 0); f.classList.toggle("ember", k !== 0); f.classList.toggle("in", v / MAX > 0.7);
       });
     }
-    let timer = 0;
-    function stopPlay() { clearInterval(timer); timer = 0; }
-    function play() { stopPlay(); let k = 0; showStage(0); timer = setInterval(() => { k++; if (k >= stages.length) { stopPlay(); return; } showStage(k); }, 1500); }
+    function play() { stopPlay(); let k = 0; showStage(0); timer = setInterval(() => { k++; if (k >= stages.length) { stopPlay(); return; } showStage(k); }, 1800); }
     document.getElementById("step-play").addEventListener("click", play);
     showStage(stages.length - 1);
     if (!reduce && "IntersectionObserver" in window) {
@@ -910,155 +1033,172 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
 
   /* ---------- M5: chunked prefill ---------- */
   {
-    const st = makeCanvas("cv-chunk", w => 252);
-    // steps: [length, prefill share]
+    const st = canvasFor("cv-chunk", () => 262);
     const plans = [
-      { title: "Without chunking", steps: [[1, 0], [1, 0], [6, 1], [1, 0], [1, 0], [1, 0], [1, 0]], gap: "worst gap 604 ms" },
-      { title: "With 256-token chunks", steps: [[1, 0], [1, 0], [2, 0.75], [2, 0.75], [2, 0.75], [2, 0.75], [1, 0], [1, 0]], gap: "worst gap 180 ms" },
+      { title: "Without chunking", steps: [[1, 0], [1, 0], [6, 1], [1, 0], [1, 0], [1, 0], [1, 0]], gap: "longest pause 604 ms" },
+      { title: "With chunking", steps: [[1, 0], [1, 0], [2, 0.75], [2, 0.75], [2, 0.75], [2, 0.75], [1, 0], [1, 0]], gap: "longest pause 180 ms" },
     ];
     const TOTAL = 13;
-    st.api = run(st.cv, t => {
-      const { ctx, W } = st; ctx.clearRect(0, 0, W, st.H);
-      const PLAY = 4200, HOLD = 1800;
-      const p = !isFinite(t) ? 1e9 : Math.min(TOTAL, ((t % (PLAY + HOLD)) / PLAY) * TOTAL);
-      const lab = W < 500 ? 62 : 84, scale = (W - lab - 4) / TOTAL;
+    const scenes = [
+      { dur: 4600, cap: "Three users are receiving answers. Each GPU step (teal) produces one token for each of them, shown as a dot when it arrives." },
+      { dur: 6200, cap: "A new request with a long prompt arrives. Without chunking, the whole prompt is read in one long step (orange), and nobody receives a token until it ends." },
+      { dur: 6200, cap: "With chunking, the prompt is read in pieces of 256 tokens. Every step reads one piece and still produces a token for each user." },
+      { dur: 5600, cap: "The prompt takes about as long either way, but the users' longest pause between tokens drops from 604 ms to 180 ms." },
+    ];
+    function draw(i, f) {
+      const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
+      const lab = W < 500 ? 62 : 80, scale = (W - lab - 6) / TOTAL;
       const muted = css("--muted"), ink = css("--ink"), line = css("--line"), ember = css("--ember"), cool = css("--cool");
+      const ps = [
+        i === 0 ? 2 * f : i === 1 ? 2 + ease(f) * (TOTAL - 2) : TOTAL,
+        i === 0 ? 2 * f : i === 1 ? 2 : i === 2 ? 2 + ease(f) * (TOTAL - 2) : TOTAL,
+      ];
       plans.forEach((pl, k) => {
-        const y = k * 118;
-        ctx.font = font(14, "--body", 600); ctx.fillStyle = ink; ctx.fillText(pl.title, 0, y + 14);
-        // step lane
-        const sy = y + 24;
-        ctx.font = font(11); ctx.fillStyle = muted; ctx.fillText("GPU steps", 0, sy + 12);
+        const y = k * 128, p = ps[k];
+        text(ctx, pl.title, 0, y + 13, 14, ink, { fam: "--body", weight: 600 });
+        const sy = y + 22;
+        text(ctx, "GPU steps", 0, sy + 12, 11, muted);
         let x = 0; const ends = [];
         pl.steps.forEach(([len, pf]) => {
           const s = x, e = x + len; x = e; ends.push(e);
           if (s >= p) return;
           const vis = Math.min(e, p) - s, px = lab + s * scale, wd = vis * scale - 2;
-          ctx.fillStyle = pf ? ember : cool;
-          const pfw = Math.min(wd, len * pf * scale - 2);
-          if (pf) { ctx.fillRect(px, sy, Math.max(0, pfw), 16); ctx.fillStyle = cool; if (wd > pfw) ctx.fillRect(px + pfw, sy, wd - pfw, 16); }
-          else ctx.fillRect(px, sy, Math.max(0, wd), 16);
+          if (pf) {
+            const pfw = Math.min(wd, len * pf * scale);
+            ctx.fillStyle = ember; ctx.fillRect(px, sy, Math.max(0, pfw), 16);
+            if (wd > pfw) { ctx.fillStyle = cool; ctx.fillRect(px + pfw, sy, wd - pfw, 16); }
+          } else { ctx.fillStyle = cool; ctx.fillRect(px, sy, Math.max(0, wd), 16); }
         });
-        // user lanes: token dot at each step end
         for (let u = 0; u < 3; u++) {
-          const uy = sy + 26 + u * 18;
-          ctx.fillStyle = muted; ctx.font = font(11); ctx.fillText("user " + (u + 1), 0, uy + 10);
-          ctx.fillStyle = line; ctx.fillRect(lab, uy + 6, W - lab - 4, 1);
+          const uy = sy + 28 + u * 18;
+          text(ctx, "user " + (u + 1), 0, uy + 10, 11, muted);
+          ctx.fillStyle = line; ctx.fillRect(lab, uy + 6, W - lab - 6, 1);
           ctx.fillStyle = ink;
           ends.forEach(e => { if (e <= p) { ctx.beginPath(); ctx.arc(lab + e * scale - 3, uy + 6, 4, 0, Math.PI * 2); ctx.fill(); } });
         }
-        // worst gap bracket
-        let best = [0, 0]; let prev = 0;
-        ends.forEach(e => { if (e - prev > best[1] - best[0]) best = [prev, e]; prev = e; });
-        if (p >= best[1]) {
-          const x1 = lab + best[0] * scale - 3, x2 = lab + best[1] * scale - 3, by = sy + 26 + 3 * 18 + 2;
+        if (i === 3) {
+          let best = [0, 0], prev = 0;
+          ends.forEach(e => { if (e - prev > best[1] - best[0]) best = [prev, e]; prev = e; });
+          const x1 = lab + best[0] * scale - 3, x2 = lab + best[1] * scale - 3, by = sy + 28 + 3 * 18 + 2;
           ctx.strokeStyle = ember; ctx.lineWidth = 1.5; ctx.beginPath();
           ctx.moveTo(x1, by - 4); ctx.lineTo(x1, by); ctx.lineTo(x2, by); ctx.lineTo(x2, by - 4); ctx.stroke();
-          ctx.fillStyle = ember; ctx.font = font(12, "--mono", 500);
-          const tw = ctx.measureText(pl.gap).width; ctx.fillText(pl.gap, Math.min(W - tw - 2, Math.max(lab, (x1 + x2) / 2 - tw / 2)), by + 14);
+          ctx.font = font(12, "--mono", 500);
+          const tw = ctx.measureText(pl.gap).width;
+          text(ctx, pl.gap, Math.min(W - tw - 2, Math.max(lab, (x1 + x2) / 2 - tw / 2)), by + 14, 12, ember, { weight: 500 });
         }
       });
-    });
+    }
+    player("a-chunk", scenes, draw, st);
   }
 
   /* ---------- M5: prefix caching ---------- */
   {
-    const st = makeCanvas("cv-prefix", w => 196);
-    const SH = 6, OWN = 2, START = 2300, BLK = 230;
-    st.api = run(st.cv, t => {
-      const { ctx, W } = st; ctx.clearRect(0, 0, W, st.H);
-      const PERIOD = START * 4 + 1600;
-      const tt = !isFinite(t) ? 1e9 : t % PERIOD;
-      const lab = W < 500 ? 70 : 92, right = W < 500 ? 0 : 150;
-      const gap = 4, bw = Math.min(56, (W - lab - right - gap * 7) / 8), bh = 24;
+    const st = canvasFor("cv-prefix", () => 214);
+    const SH = 6, OWN = 2;
+    const scenes = [
+      { dur: 4600, cap: "Four requests start with the same system prompt (6 blocks of tokens), followed by their own question (2 blocks)." },
+      { dur: 5200, cap: "Request 1 computes all 8 blocks. The 6 shared blocks stay in the cache, looked up by their content." },
+      { dur: 5600, cap: "Requests 2–4 find the shared blocks in the cache and compute only their own 2 blocks." },
+      { dur: 5600, cap: "Qwen3.5's DeltaNet layers also need their state at the end of the shared part, so request 1 saves a copy of it there (◆)." },
+    ];
+    function draw(i, f) {
+      const { ctx, W, H } = st; ctx.clearRect(0, 0, W, H);
+      const lab = W < 500 ? 72 : 90, right = W < 560 ? 0 : 170;
+      const gap = 4, bw = Math.min(58, (W - lab - right - gap * 7) / 8), bh = 26;
       const muted = css("--muted"), ink = css("--ink"), line = css("--line2"), ember = css("--ember"), cool = css("--cool");
-      ctx.font = font(11); ctx.fillStyle = muted;
-      ctx.fillText("shared system prompt", lab, 12);
-      ctx.fillText("own text", lab + SH * (bw + gap), 12);
+      text(ctx, "shared system prompt", lab, 12, 11, muted);
+      text(ctx, "own question", lab + SH * (bw + gap), 12, 11, muted);
       for (let r = 0; r < 4; r++) {
-        const y = 24 + r * 40, t0 = r * START, local = tt - t0;
-        ctx.fillStyle = muted; ctx.font = font(12); ctx.fillText("request " + (r + 1), 0, y + 16);
-        let computed = 0;
+        const y = 24 + r * 42;
+        text(ctx, "request " + (r + 1), 0, y + 17, 12, muted);
+        const reuse = r > 0 && (i > 2 || (i === 2 && f * 1.6 - (r - 1) * 0.3 > 0));
+        const p = r === 0 ? (i === 0 ? 0 : i === 1 ? ease(f) * 8 : 8) : (i < 2 ? 0 : i === 2 ? clamp01(f * 1.6 - (r - 1) * 0.3) * 2 : 2);
         for (let b = 0; b < SH + OWN; b++) {
           const x = lab + b * (bw + gap);
           ctx.fillStyle = line; rr(ctx, x, y, bw, bh, 3); ctx.fill();
-          if (local < 0) continue;
-          const cached = r > 0 && b < SH;
-          const idx = r === 0 ? b : b - SH;
-          if (cached) { ctx.fillStyle = cool; rr(ctx, x, y, bw, bh, 3); ctx.fill(); ctx.fillStyle = "#fff"; ctx.font = font(10); if (bw > 40) ctx.fillText("cached", x + 6, y + 16); continue; }
-          const f = Math.max(0, Math.min(1, (local - idx * BLK) / BLK));
-          if (f > 0) { ctx.fillStyle = ember; rr(ctx, x, y, bw * f, bh, 3); ctx.fill(); }
-          if (f >= 1) computed++;
+          if (r > 0 && b < SH) {
+            if (reuse) {
+              ctx.fillStyle = cool; rr(ctx, x, y, bw, bh, 3); ctx.fill();
+              if (bw > 44) text(ctx, "reused", x + bw / 2, y + 17, 10, "#fff", { align: "center" });
+            }
+            continue;
+          }
+          const fill = clamp01(p - (r === 0 ? b : b - SH));
+          if (fill > 0) { ctx.fillStyle = ember; rr(ctx, x, y, bw * fill, bh, 3); ctx.fill(); }
         }
-        if (r === 0 && local >= SH * BLK) {
-          const x = lab + SH * (bw + gap) - gap / 2;
-          ctx.fillStyle = ink; ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 5, y - 1); ctx.lineTo(x, y + 4); ctx.lineTo(x - 5, y - 1); ctx.closePath(); ctx.fill();
-        }
-        if (local >= 0 && right) {
-          ctx.font = font(12); ctx.fillStyle = r === 0 ? muted : ink;
-          const done = r === 0 ? computed >= SH + OWN : computed >= OWN;
-          if (done) ctx.fillText(r === 0 ? "8 blocks computed" : "2 computed, 6 reused", W - right + 8, y + 16);
-        }
+        if (right && (r === 0 ? p >= 8 : p >= 2)) text(ctx, r === 0 ? "8 blocks computed" : "2 computed, 6 reused", W - right + 10, y + 17, 12, r === 0 ? muted : ink);
       }
-      ctx.font = font(11); ctx.fillStyle = muted;
-      ctx.fillText("◆ DeltaNet state snapshot", lab, st.H - 4);
-    });
+      if (i >= 2 || (i === 1 && ease(f) * 8 >= SH)) {
+        const x = lab + SH * (bw + gap) - gap / 2, y = 24;
+        const s = i === 3 ? 1 + 0.35 * Math.sin(f * Math.PI * 6) : 1;
+        ctx.fillStyle = ink; ctx.beginPath();
+        ctx.moveTo(x, y - 7 * s); ctx.lineTo(x + 6 * s, y - 1); ctx.lineTo(x, y + 5 * s); ctx.lineTo(x - 6 * s, y - 1); ctx.closePath(); ctx.fill();
+        if (i === 3) text(ctx, "◆ saved DeltaNet state", lab, H - 4, 12, ink, { weight: 500 });
+      }
+    }
+    player("a-prefix", scenes, draw, st);
   }
 
   /* ---------- M6: speculative decoding ---------- */
   {
     const P = "Rewrite in past tense : The cat sits on the mat and watches the birds in the garden .".split(" ");
-    const steps = [
-      { match: 4, draft: [5, 6, 7, 8], ok: 2, fix: "sat" },
-      { match: -1, draft: [], ok: 0, fix: "on" },
-      { match: 8, draft: [9, 10, 11, 12], ok: 3, fix: "watched" },
-      { match: -1, draft: [], ok: 0, fix: "the" },
-      { match: 13, draft: [14, 15, 16, 17], ok: 4, fix: "." },
+    const STEPS = [
+      { last: ":", match: 4, draft: [5, 6, 7, 8], ok: 2, fix: "sat" },
+      { last: "sat", match: -1, draft: [], ok: 0, fix: "on" },
+      { last: "on", match: 8, draft: [9, 10, 11, 12], ok: 3, fix: "watched" },
+      { last: "watched", match: -1, draft: [], ok: 0, fix: "the" },
+      { last: "the", match: 13, draft: [14, 15, 16, 17], ok: 4, fix: "." },
     ];
-    const SHOW = 700, VER = 300, EMIT = 700;
-    const durs = steps.map(s => SHOW + VER * Math.min(s.draft.length, s.ok + 1) + EMIT);
-    const total = durs.reduce((a, b) => a + b, 0), HOLD = 2600;
-    const promptEl = document.getElementById("spec-prompt"), draftEl = document.getElementById("spec-draft");
-    const outEl = document.getElementById("spec-out"), countEl = document.getElementById("spec-count");
+    const q = w => "“" + w + "”";
+    const scenes = [];
+    STEPS.forEach((s, k) => {
+      const head = `<i>Step ${k + 1} of 5.</i> `;
+      if (s.match < 0) {
+        scenes.push({ k, ph: "plain", dur: 4400, cap: `${head}${q(s.last)} does not appear in the prompt, so there is nothing to guess. The model produces one token the normal way: ${q(s.fix)}.` });
+        return;
+      }
+      const okWords = s.draft.slice(0, s.ok).map(i => q(P[i])).join(" ");
+      scenes.push({ k, ph: "find", dur: 3800, cap: `${head}The answer so far ends with ${q(s.last)}. Ember finds ${q(s.last)} in the prompt.` });
+      scenes.push({ k, ph: "draft", dur: 3800, cap: `${head}It guesses that the 4 words after it come next, and the model checks all 4 in one step.` });
+      scenes.push({ k, ph: "check", dur: 4800, cap: s.ok === 4
+        ? `${head}The model agrees with all 4 guesses, and adds one more token of its own: ${q(s.fix)}.`
+        : `${head}The model agrees with ${okWords}, then wants ${q(s.fix)} instead of ${q(P[s.draft[s.ok]])}. Guesses after a wrong one are thrown away.` });
+      scenes.push({ k, ph: "keep", dur: 3600, cap: `${head}${s.ok + 1} tokens from one step: ${s.ok} correct guesses plus the model's own ${q(s.fix)}.` });
+    });
+    scenes.push({ k: STEPS.length, ph: "end", dur: 6000, cap: "14 tokens in 5 steps. One token per step would have taken 14." });
+    const promptEl = document.getElementById("spec-prompt"), draftEl = document.getElementById("spec-draft"), outEl = document.getElementById("spec-out");
     promptEl.innerHTML = P.map(w => `<span class="tok">${w}</span>`).join("");
     const ptoks = [...promptEl.children];
-    let lastKey = "";
-    function emitted(s) { const st = steps[s]; return st.draft.slice(0, st.ok).map(i => ({ w: P[i], c: "copy" })).concat([{ w: st.fix, c: "fresh" }]); }
-    function render(t) {
-      let s = steps.length, local = 0;
-      if (isFinite(t)) {
-        let tt = t % (total + HOLD);
-        for (let i = 0; i < steps.length; i++) { if (tt < durs[i]) { s = i; local = tt; break; } tt -= durs[i]; }
-      }
-      const phase = s >= steps.length ? "end" : local < SHOW ? "show" : local < durs[s] - EMIT ? "verify" : "emit";
-      const nv = phase === "verify" ? Math.floor((local - SHOW) / VER) + 1 : phase === "emit" ? 99 : 0;
-      const key = s + phase + nv;
-      if (key === lastKey) return; lastKey = key;
+    const emitted = k => { const s = STEPS[k]; return s.draft.slice(0, s.ok).map(i => ({ w: P[i], c: "copy" })).concat([{ w: s.fix, c: "fresh" }]); };
+    let lastScene = -1;
+    function draw(i) {
+      if (i === lastScene) return; lastScene = i;
+      const sc = scenes[i], s = STEPS[sc.k];
       const out = [];
-      for (let i = 0; i < Math.min(s, steps.length); i++) out.push(...emitted(i));
-      if (phase === "emit") out.push(...emitted(s));
-      outEl.innerHTML = out.map(o => `<span class="tok ${o.c}">${o.w}</span>`).join("") || '<span class="src">…</span>';
-      ptoks.forEach(e => e.className = "tok");
-      if (s < steps.length) {
-        const st = steps[s];
-        if (st.match >= 0) { ptoks[st.match].className = "tok match"; st.draft.forEach(i => { ptoks[i].className = "tok match"; }); }
-        if (!st.draft.length) draftEl.innerHTML = `<span class="note">“${out.length ? out[out.length - 1 - (phase === "emit" ? 1 : 0)].w : ""}” is not in the prompt: no drafts, one normal step</span>`;
-        else draftEl.innerHTML = st.draft.map((i, j) => {
-          if (j < Math.min(nv, st.ok)) return `<span class="d ok">${P[i]} ✓</span>`;
-          if (j === st.ok && nv > st.ok) return `<span class="d no">${P[i]}</span><span class="d fix">${st.fix}</span>`;
-          return `<span class="d">${P[i]}</span>`;
-        }).join("") + (st.ok === st.draft.length && nv > st.ok ? `<span class="d fix">+ ${st.fix}</span>` : "");
-      } else draftEl.innerHTML = '<span class="note">done</span>';
-      const stepsDone = Math.min(s + (phase === "emit" ? 1 : 0), steps.length);
-      countEl.innerHTML = `steps <b>${stepsDone}</b> · tokens <b>${out.length}</b> (one per step would take <b>${out.length}</b>) · <span style="color:var(--cool)">■</span> accepted draft · <span style="color:var(--ember)">■</span> model's own token`;
+      for (let k = 0; k < Math.min(sc.k, STEPS.length); k++) out.push(...emitted(k));
+      const nPrev = out.length;
+      if (sc.ph === "keep" || sc.ph === "plain") out.push(...emitted(sc.k));
+      outEl.innerHTML = out.map((o, j) => `<span class="tok ${o.c}${j >= nPrev && sc.ph !== "end" ? " new" : ""}${j === nPrev - 1 && sc.ph === "find" ? " last" : ""}">${o.w}</span>`).join("") || '<span class="src">(empty)</span>';
+      ptoks.forEach(e => { e.className = "tok"; });
+      if (sc.ph === "end") { draftEl.innerHTML = '<span class="note">done</span>'; return; }
+      if (sc.ph === "plain") { draftEl.innerHTML = '<span class="note">no guesses this step</span>'; return; }
+      ptoks[s.match].className = "tok match";
+      if (sc.ph === "find") { draftEl.innerHTML = '<span class="note">looking up ' + q(s.last) + ' in the prompt</span>'; return; }
+      s.draft.forEach(j => { ptoks[j].className = "tok match"; });
+      draftEl.innerHTML = s.draft.map((j, n) => {
+        if (sc.ph === "draft") return `<span class="d">${P[j]}</span>`;
+        if (n < s.ok) return `<span class="d ok">${P[j]} ✓</span>`;
+        if (n === s.ok) return `<span class="d no">${P[j]}</span><span class="d fix">${s.fix}</span>`;
+        return `<span class="d" style="opacity:.35">${P[j]}</span>`;
+      }).join("") + (sc.ph !== "draft" && s.ok === s.draft.length ? `<span class="d fix">+ ${s.fix}</span>` : "");
     }
-    run(document.getElementById("spec"), render);
+    player("a-spec", scenes, draw, null);
   }
 
   /* ---------- token race ---------- */
   {
-    const text = "Continuous batching lets a new request join the running batch at the next step, instead of waiting for every sequence in the batch to finish. The KV cache is split into fixed-size blocks, so memory is only reserved for tokens that exist.";
-    const tokens = text.match(/\S+\s*/g);
+    const textS = "Continuous batching lets a new request join the running batch at the next step, instead of waiting for every sequence in the batch to finish. The KV cache is split into fixed-size blocks, so memory is only reserved for tokens that exist.";
+    const tokens = textS.match(/\S+\s*/g);
     const lanes = [...document.querySelectorAll("#race .lane")];
     const rates = [50.7, 28.2, 14.7];
     let raceStart = 0, raf = 0;
