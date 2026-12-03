@@ -14,7 +14,7 @@
     "vram_bytes": 4294639616,
     "driver": "591.86"
   },
-  "model_dir": "/home/kaushik_sp/models/qwen3.5-0.8b",
+  "model_dir": "~/models/qwen3.5-0.8b",
   "checkpoint_dtypes": [
     "torch.bfloat16",
     "torch.float32"

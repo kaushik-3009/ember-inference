@@ -17,7 +17,7 @@
   "model": "Qwen3-0.6B",
   "dtype": "float32",
   "args": {
-    "model_dir": "/home/kaushik_sp/models/qwen3-0.6b",
+    "model_dir": "~/models/qwen3-0.6b",
     "prompt_lens": "[128, 1024]",
     "new_tokens": "256",
     "repeats": "5",

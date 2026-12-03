@@ -1,5 +1,10 @@
-<title>Ember Inference Engine</title>
-<meta name="claude:viewport-fit-sides" content="cover">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ember: an LLM inference engine built from scratch</title>
+<meta name="description" content="Ember is an LLM inference engine written from scratch: paged KV cache, continuous batching, CUDA graphs, custom Triton kernels and speculative decoding, measured milestone by milestone on a 4 GB GPU.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -43,6 +48,7 @@ body {
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   padding-block: 0 64px;
+  overflow-x: clip;
 }
 .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 72px; }
 h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
@@ -138,6 +144,16 @@ canvas { width: 100%; height: auto; display: block; max-width: 100%; }
 @keyframes pop { from { transform: scale(.3); opacity: .25; } to { transform: scale(1); opacity: 1; } }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 
+/* Milestones */
+.ms { display: grid; grid-template-columns: 70px minmax(0, 1.1fr) minmax(0, 1.4fr); gap: 6px 18px; padding: 14px 0 0; border-top: 1px solid var(--line); align-items: baseline; }
+.ms:first-child { border-top: 0; padding-top: 0; }
+.panel:has(> .ms) { gap: 14px; }
+.ms b { font-family: var(--display); font-size: 22px; font-weight: 800; font-stretch: 75%; color: var(--ember); }
+.ms .what { font-size: 14.5px; }
+.ms .eff { font-size: 14.5px; color: var(--muted); }
+.ms .eff strong { color: var(--ink); font-weight: 600; }
+.ms.wip b { color: var(--muted); }
+
 footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: var(--muted); }
 footer a, p a { color: var(--ember); }
 
@@ -148,17 +164,20 @@ footer a, p a { color: var(--ember); }
   .lane .stream { grid-column: 1 / -1; grid-row: 2; }
   .bar-row, .axis { grid-template-columns: 84px minmax(0, 1fr); }
   .cells { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+  .ms { grid-template-columns: 56px minmax(0, 1fr); }
+  .ms .eff { grid-column: 2; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
 </style>
-
+</head>
+<body>
 <div class="wrap">
   <header>
     <div class="eyebrow">LLM inference engine · written from scratch · one 4 GB laptop GPU</div>
     <h1 class="wordmark">Emb<span>e</span>r</h1>
-    <p class="tagline">A model forward pass, paged KV cache, continuous-batching scheduler, streaming server and custom Triton kernels, built and measured one milestone at a time on a GTX 1650 Ti with no tensor cores.</p>
+    <p class="tagline">A model forward pass, paged KV cache, continuous-batching scheduler, streaming server and custom Triton kernels, built one milestone at a time on a GTX 1650 Ti without tensor cores, with each step measured against the last.</p>
     <div class="stats">
       <div class="stat"><b class="num">3.4×</b><span>llama.cpp's offline throughput, same GPU and prompts</span></div>
       <div class="stat"><b class="num">5×</b><span>faster decode step: 69–96 ms → 14–26 ms</span></div>
@@ -166,6 +185,23 @@ footer a, p a { color: var(--ember); }
       <div class="stat"><b class="num">9.9×</b><span>chat throughput since the first served version</span></div>
     </div>
   </header>
+
+  <section aria-labelledby="ms-h">
+    <div class="eyebrow">Milestones</div>
+    <h2 id="ms-h">What each milestone added, and what it changed</h2>
+    <p class="lede">Same workloads at every milestone. M0–M4 serving numbers use Qwen3-0.6B; M5 and M6 use Qwen3.5-0.8B. "Chat" is 32 requests with ~120-token prompts; "offline" means all requests sent at once.</p>
+    <div class="panel">
+      <div class="ms"><b>M0</b><span class="what">Toolchain, test gate, GPU microbenchmarks</span><span class="eff">fp16 matmuls measured <strong>6× slower</strong> than fp32 on this GPU, so all compute stays in fp32</span></div>
+      <div class="ms"><b>M1</b><span class="what">Qwen3 forward pass written from scratch</span><span class="eff"><strong>Bit-for-bit</strong> equal to Hugging Face in fp32; 21.5 tok/s single-stream decode</span></div>
+      <div class="ms"><b>M2</b><span class="what">Static batching, sampler, OpenAI-compatible streaming server</span><span class="eff">First served baseline: chat <strong>47 tok/s</strong>, p99 time to first token 25.1 s at 0.25 req/s</span></div>
+      <div class="ms"><b>M3</b><span class="what">Paged KV cache, continuous batching, preemption</span><span class="eff">Chat 47 → <strong>90 tok/s</strong>; p99 time to first token 25.1 → <strong>0.52 s</strong></span></div>
+      <div class="ms"><b>M3.5</b><span class="what">fp16-stored weights with fp32 math; Qwen3.5 hybrid model (Gated DeltaNet)</span><span class="eff">Weight memory halved, <strong>5.8×</strong> more KV cache, throughput 1.6–1.9×</span></div>
+      <div class="ms"><b>M4</b><span class="what">Paged-attention kernel, CUDA graphs, K-major matmuls, fused DeltaNet kernels</span><span class="eff">Decode step 69–96 → <strong>14–26 ms</strong>; chat <strong>466 tok/s</strong>, 3.4× llama.cpp</span></div>
+      <div class="ms"><b>M5</b><span class="what">Chunked prefill, prefix caching, admission policies, swap preemption</span><span class="eff">Worst inter-token gap 604 → <strong>180 ms</strong>; <strong>2.8×</strong> throughput on a shared context; a light tenant's p99 time to first token 13.7 → <strong>1.4 s</strong></span></div>
+      <div class="ms wip"><b>M6</b><span class="what">Speculative decoding (prompt lookup), INT8/INT4 weights · in progress</span><span class="eff">On text that copies its prompt, time per output token 21.4 → <strong>15.6–19.7 ms</strong> with 98–99% of drafts accepted; quantization not yet measured</span></div>
+      <div class="ms wip"><b>M7</b><span class="what">Full benchmark report · planned</span><span class="eff"></span></div>
+    </div>
+  </section>
 
   <section aria-labelledby="race-h">
     <div class="eyebrow">Decode speed, played back in real time</div>
@@ -175,13 +211,13 @@ footer a, p a { color: var(--ember); }
       <div class="lane m2"><div class="who"><b>Ember M2</b><span>50.7 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
       <div class="lane llama"><div class="who"><b>llama.cpp</b><span>28.2 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
       <div class="lane m4"><div class="who"><b>Ember now</b><span>14.7 ms / token</span></div><div class="stream" aria-live="off"></div><div class="time">–</div></div>
-      <div class="row"><button type="button" id="race-replay">Replay</button><span class="src">TPOT p50 · EVIDENCE E-8 (M2) and E-20 (now)</span></div>
+      <div class="row"><button type="button" id="race-replay">Replay</button><span class="src">median time per output token · Ember at M2 and at M4</span></div>
     </div>
   </section>
 
   <section aria-labelledby="vs-h">
     <div class="eyebrow">Head to head</div>
-    <h2 id="vs-h">From 2.5× behind llama.cpp to 3.4× ahead</h2>
+    <h2 id="vs-h">From behind llama.cpp to 3.4× ahead</h2>
     <p class="lede">Offline throughput: all 32 requests sent at once, output tokens per second over the run. llama.cpp with its best setting here (8 parallel slots; 16 was slower).</p>
     <div class="grid2">
       <div class="panel">
@@ -208,26 +244,26 @@ footer a, p a { color: var(--ember); }
         <div class="bar-row"><span class="lab">llama.cpp</span><div class="track"><div class="fill cool" data-v="134.6"><i>135 ms</i></div></div></div>
         <div class="bar-row"><span class="lab">Ember now</span><div class="track"><div class="fill ember" data-v="337.2"><i>337 ms</i></div></div></div>
       </div>
-      <span class="src">EVIDENCE E-8, E-20 · Qwen3-0.6B · one run per point</span>
+      <span class="src">Qwen3-0.6B · one run per point</span>
     </div>
   </section>
 
   <section aria-labelledby="step-h">
     <div class="eyebrow">Qwen3.5-0.8B · wall time of one decode step</div>
-    <h2 id="step-h">One change at a time</h2>
+    <h2 id="step-h">M4, one change at a time</h2>
     <p class="lede">Each M4 change was measured on its own. Pick a stage, or play them in order. The thin marker shows where each bar started.</p>
     <div class="panel">
       <div class="steps" role="group" aria-label="Optimization stage" id="steps"></div>
       <p class="stepnote" id="stepnote"></p>
       <div class="bars" id="stepbars"></div>
       <div class="axis"><span></span><div class="ticks" id="stepticks"></div></div>
-      <div class="row"><button type="button" id="step-play">Play all stages</button><span class="src">ms per step · rows × context tokens · EVIDENCE E-15(b)</span></div>
+      <div class="row"><button type="button" id="step-play">Play all stages</button><span class="src">ms per step · rows × context tokens</span></div>
     </div>
   </section>
 
   <section aria-labelledby="batch-h">
     <div class="eyebrow">Milestone M3 · scheduling</div>
-    <h2 id="batch-h">Requests stop waiting for each other</h2>
+    <h2 id="batch-h">New requests join at the next step</h2>
     <p class="lede">With static batching, a new request waits until the whole running batch finishes. With continuous batching, it takes the first slot that frees up. Same arrivals, same lengths, eight slots each.</p>
     <div class="panel">
       <canvas id="sim" width="920" height="300" role="img" aria-label="Animated simulation: static batching leaves slots idle and builds a queue; continuous batching keeps slots busy and the queue short."></canvas>
@@ -236,14 +272,14 @@ footer a, p a { color: var(--ember); }
         <div><div class="src">Measured: chat p99 time to first token at 0.25 req/s</div><div class="row"><span class="big old num">25.1 s</span><span class="arrow">→</span><span class="big new num">0.52 s</span></div></div>
         <div><div class="src">Measured: chat offline throughput</div><div class="row"><span class="big old num">47</span><span class="arrow">→</span><span class="big new num">90 tok/s</span></div></div>
       </div>
-      <span class="src">EVIDENCE E-10 · Qwen3-0.6B · M2 → M3</span>
+      <span class="src">Qwen3-0.6B · M2 → M3</span>
     </div>
   </section>
 
   <section aria-labelledby="pf-h">
     <div class="eyebrow">Milestone M4 · prefill</div>
-    <h2 id="pf-h">Measure first: the planned kernel targeted 3%</h2>
-    <p class="lede">The plan said a flash-attention prefill kernel came next. Timing each part of a 520-token prefill first showed where the time really went.</p>
+    <h2 id="pf-h">Profiling showed attention was 3% of prefill</h2>
+    <p class="lede">A flash-attention prefill kernel was next on the plan. Timing each part of a 520-token prefill first showed where the time went.</p>
     <div class="panel">
       <div class="stack" id="stack" aria-label="Prefill time by component">
         <div class="seg lin" style="flex-grow:28">projections 28%</div>
@@ -252,7 +288,7 @@ footer a, p a { color: var(--ember); }
         <div class="seg attn" style="flex-grow:3" title="attention 3%">3%</div>
         <div class="seg rest" style="flex-grow:18">other 18%</div>
       </div>
-      <div class="callout"><p><b>Attention was 3% of the time.</b> Instead, the matmuls (56%) moved to re-tiled Triton kernels: 1.22–1.64× faster per prefill step. The first fused DeltaNet kernel was 4× <i>slower</i> than PyTorch (register spills). A sweep of 36 compiled variants found a spill-free shape (16-token chunks, 8 warps): the second version is <b>2.6–6.3× faster</b> per layer, and the whole prefill pass 1.12–1.69× faster, with greedy output unchanged.</p></div>
+      <div class="callout"><p><b>Attention was 3% of the time.</b> The matmuls (56%) moved to re-tiled Triton kernels: 1.22–1.64× faster per prefill step. The first fused DeltaNet kernel was 4× <i>slower</i> than PyTorch (register spills). A sweep of 36 compiled variants found a spill-free shape (16-token chunks, 8 warps): the second version is <b>2.6–6.3× faster</b> per layer, and the whole prefill pass 1.12–1.69× faster, with greedy output unchanged.</p></div>
       <div class="grid2">
         <div class="bars" data-bars data-max="500">
           <div class="src">Long prompts, TTFT p50 at 0.5 req/s (ms)</div>
@@ -265,16 +301,16 @@ footer a, p a { color: var(--ember); }
           <div class="bar-row"><span class="lab">after</span><div class="track"><div class="fill ember" data-v="137.3"><i>137</i></div></div></div>
         </div>
       </div>
-      <span class="src">EVIDENCE E-19 · Qwen3.5-0.8B · median of 3 interleaved runs, ranges not overlapping</span>
+      <span class="src">Qwen3.5-0.8B · median of 3 interleaved runs, ranges not overlapping</span>
     </div>
   </section>
 
   <section aria-labelledby="bugs-h">
-    <div class="eyebrow">Found by benchmarks, not by tests</div>
+    <div class="eyebrow">Bugs found by benchmarks</div>
     <h2 id="bugs-h">Three bugs that only showed up under load</h2>
     <div class="grid3">
       <div class="panel bug">
-        <span class="tag">E-16 · JIT compile tail</span>
+        <span class="tag">JIT compile tail</span>
         <h3>The kernel recompiled itself mid-serving</h3>
         <p>A per-step value was a compile-time constant, so new context lengths triggered ~1 s Triton compiles while users waited. A warm kernel cache hid it; a cold-start benchmark mode exposed it.</p>
         <div class="mini bars" data-bars data-max="1500">
@@ -284,7 +320,7 @@ footer a, p a { color: var(--ember); }
         </div>
       </div>
       <div class="panel bug">
-        <span class="tag">E-17 · index dtype</span>
+        <span class="tag">index dtype</span>
         <h3>int32 here, int64 there</h3>
         <p>An audit counted which kernels compiled after the server was ready. One did: two code paths passed different integer types, and Triton compiles once per type.</p>
         <div class="mini bars" data-bars data-max="4">
@@ -294,7 +330,7 @@ footer a, p a { color: var(--ember); }
         </div>
       </div>
       <div class="panel bug">
-        <span class="tag">E-18 · memory budget</span>
+        <span class="tag">memory budget</span>
         <h3>"Only −45 KV blocks fit"</h3>
         <p>Free-memory checks counted PyTorch's own cached memory as used, so a later engine sized its cache to less than nothing. Fixed in the engine, with a test that fails on the old code.</p>
         <div class="mini bars" data-bars data-max="2600">
@@ -307,15 +343,15 @@ footer a, p a { color: var(--ember); }
   </section>
 
   <section aria-labelledby="ok-h">
-    <div class="eyebrow">Correct before fast</div>
+    <div class="eyebrow">Correctness</div>
     <h2 id="ok-h">50 of 50 answers, token for token</h2>
     <p class="lede">Each square is one golden prompt. Ember's greedy output matches Hugging Face's reference exactly, through the full serving engine, including when requests are preempted (recomputed, or swapped to CPU memory and back).</p>
     <div class="panel">
       <div class="cells" id="cells"></div>
       <div class="facts">
-        <div><div class="big new num">450</div><div class="src">tests in four tiers: CPU, integration, GPU kernels, real-weight golden</div></div>
+        <div><div class="big new num">529</div><div class="src">tests in four tiers: CPU, integration, GPU kernels, real-weight golden</div></div>
         <div><div class="big new num">bit-exact</div><div class="src">fp32 PyTorch forward pass vs transformers, Qwen3 and Qwen3.5 (the fused DeltaNet prefill kernel: within 1.4e-4, same tokens)</div></div>
-        <div><div class="big new num">20</div><div class="src">evidence entries, each with command, commit and raw data</div></div>
+        <div><div class="big new num">χ²</div><div class="src">speculative decoding with sampling, tested against the exact target distribution; greedy output unchanged</div></div>
       </div>
     </div>
   </section>
@@ -323,7 +359,7 @@ footer a, p a { color: var(--ember); }
   <footer>
     <span class="eyebrow">Ember</span>
     <span>Python, PyTorch and Triton. Models: Qwen3-0.6B and Qwen3.5-0.8B (Gated DeltaNet hybrid). GPU: GTX 1650 Ti, 4 GB.</span>
-    <span>Every number on this page comes from the project's evidence log (entries E-8 to E-21), where each one has its command, commit and raw results. Source: <a href="https://github.com/kaushik-3009/ember" target="_blank" rel="noopener">github.com/kaushik-3009/ember</a> (private).</span>
+    <span>Every number on this page comes from a benchmark run whose raw output is committed in the repository (<code>bench/results/</code>). Source: <a href="https://github.com/kaushik-3009/ember-inference" target="_blank" rel="noopener">github.com/kaushik-3009/ember-inference</a>.</span>
   </footer>
 </div>
 
@@ -396,7 +432,7 @@ footer a, p a { color: var(--ember); }
     io.observe(document.getElementById("race"));
   }
 
-  /* ---------- decode-step stepper (E-15b) ---------- */
+  /* ---------- decode-step stepper ---------- */
   const shapes = ["1 × 128", "8 × 400", "13 × 400"];
   const stages = [
     { name: "Before M4", v: [69.1, 88.6, 87.7], note: "The GPU sat idle 13–68% of each step, waiting for Python to launch hundreds of small kernels." },
@@ -513,3 +549,5 @@ footer a, p a { color: var(--ember); }
   }
 })();
 </script>
+</body>
+</html>

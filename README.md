@@ -8,7 +8,7 @@
 <p align="center">
   <img alt="3.4x llama.cpp throughput" src="https://img.shields.io/badge/throughput-3.4%C3%97%20llama.cpp-e8590c">
   <img alt="50/50 golden prompts exact" src="https://img.shields.io/badge/golden%20prompts-50%2F50%20exact-2b8a3e">
-  <img alt="tests" src="https://img.shields.io/badge/tests-4%20tiers-1971c2">
+  <img alt="529 tests" src="https://img.shields.io/badge/tests-529-1971c2">
   <img alt="GPU" src="https://img.shields.io/badge/GPU-GTX%201650%20Ti%20%C2%B7%204%20GB-555">
   <img alt="Python" src="https://img.shields.io/badge/python-3.12-3776ab">
   <img alt="Triton" src="https://img.shields.io/badge/kernels-Triton-6741d9">
@@ -16,16 +16,32 @@
 
 <p align="center">
   <a href="site/index.html"><img src="assets/site.png" alt="Ember results page: 3.4x llama.cpp offline throughput, 5x faster decode step, 50/50 greedy outputs identical to Hugging Face" width="860"></a>
-  <br><sub>The animated results page (<a href="site/index.html"><code>site/index.html</code></a>, one self-contained file; open it in a browser).</sub>
+  <br><sub>The results page (<a href="site/index.html"><code>site/index.html</code></a>, a single HTML file).</sub>
 </p>
 
-Ember serves Qwen3-0.6B and the hybrid Qwen3.5-0.8B (Gated DeltaNet + attention) on one 4 GB
-laptop GPU with no tensor cores. On the same GPU, prompts and load generator, it delivers
-**3.4× the throughput of llama.cpp** and meets a latency SLO at every load tested, while
-reproducing Hugging Face's greedy output token for token. Raw benchmark data is in
+Ember serves Qwen3-0.6B and the hybrid Qwen3.5-0.8B (Gated DeltaNet + attention) on a 4 GB
+laptop GPU without tensor cores. With the same GPU, prompts and load generator, it reaches
+3.4× the offline throughput of llama.cpp and meets a latency SLO at every load tested. Its
+greedy output matches Hugging Face transformers token for token. Raw benchmark data is in
 [`bench/results/`](bench/results).
 
-## Results
+## Milestones
+
+Ember was built in milestones, each measured against the previous one on the same workloads.
+M0–M4 serving numbers use Qwen3-0.6B; M5 and M6 use Qwen3.5-0.8B. "Chat" is 32 requests with
+~120-token prompts; "offline" means all requests sent at once.
+
+| | What was added | What it changed |
+|---|---|---|
+| **M0** | Toolchain, test gate, GPU microbenchmarks | Memory bandwidth measured at 171–183 GB/s. cuBLAS fp16 matmuls ran 6× slower than fp32 on this GPU, so all compute stays in fp32 |
+| **M1** | Qwen3 forward pass, golden tests | Bit-for-bit equal to Hugging Face in fp32; 50/50 golden prompts identical. 21.5 tok/s single-stream decode |
+| **M2** | Static batching, sampler, OpenAI-compatible streaming server | First served baseline: chat 47 tok/s offline, p99 time to first token 25.1 s at 0.25 req/s |
+| **M3** | Paged KV cache, continuous batching, preemption | Chat 47 → 90 tok/s; p99 time to first token 25.1 → 0.52 s |
+| **M3.5** | Weights stored in fp16 with fp32 math (Triton GEMM); Qwen3.5 hybrid model | Weight memory halved, 5.8× more KV cache, throughput 1.6–1.9× |
+| **M4** | Paged-attention kernel, CUDA graphs, K-major matmuls, fused DeltaNet kernels | Decode step 69–96 → 14–26 ms; chat 466 tok/s offline, 3.4× llama.cpp |
+| **M5** | Chunked prefill, prefix caching, admission policies, swap preemption | Worst inter-token gap on long prompts 604 → 180 ms (p99); 2.8× throughput on a shared 450-token context; a light tenant's p99 time to first token 13.7 → 1.4 s behind a heavy one; preemption by swap costs 12–17 ms instead of 83–590 ms of recompute |
+| **M6** | Speculative decoding (prompt lookup), INT8/INT4 weights. *In progress* | On text that copies its prompt, time per output token 21.4 → 15.6–19.7 ms at 1 req/s with 98–99% of drafts accepted; chat 21.4 → 20.6 ms. Quantization not yet measured |
+| **M7** | Full benchmark report. *Planned* | |
 
 ### Ember vs llama.cpp
 
@@ -40,61 +56,56 @@ setting on this GPU (8 parallel slots; 16 was slower).
 | Highest load meeting the SLO (p99 TTFT ≤ 2 s, p99 TPOT ≤ 100 ms), chat | **≥ 2 req/s** | 1 req/s |
 | First-token latency, long prompts @0.5 req/s (p50) | 337 ms | **135 ms** |
 
-llama.cpp still wins first-token latency at light load: its fp16 prefill is faster than
-Ember's fp32-compute design allows on this GPU.
+llama.cpp has lower first-token latency at light load because its fp16 prefill is faster than
+Ember's fp32 compute on this GPU.
 
-### How it got there
+### The M4 decode step, one change at a time
 
-Same workloads at every milestone.
-
-| Milestone | What changed | Chat offline throughput | Chat p99 TTFT @0.25 req/s |
-|---|---|---|---|
-| M2 | Static batching, fp32 | 47 tok/s | 25.1 s |
-| M3 | Paged KV cache + continuous batching | 90 tok/s | 0.52 s |
-| M3.5 | fp16-stored weights (W16A32 Triton GEMM): 5.8× more KV | 1.6–1.9× M3 | |
-| M4 | Paged-attention kernel, CUDA graphs, K-major matmuls, fused DeltaNet (decode + prefill), prefill tiles | **466 tok/s** | 0.66 s |
-
-The M4 decode step on Qwen3.5-0.8B went from **69–96 ms to 14–26 ms**, one change at a time:
+Qwen3.5-0.8B, wall time of one decode step:
 
 | Rows × context | Before M4 | + attention kernel | + CUDA graphs | + K-major matmuls | + fused DeltaNet |
-|---|---|---|---|
+|---|---|---|---|---|---|
 | 1 × 128 | 69.1 ms | 74.3 | 15.7 | 16.2 | **14.0** |
 | 8 × 400 | 88.6 ms | 79.3 | 56.1 | 35.8 | **21.9** |
 | 13 × 400 | 87.7 ms | 84.0 | 75.9 | 47.7 | **26.0** |
 
-### Correct before fast
+## Correctness
 
-- **Bit-exact model.** Qwen3 and Qwen3.5 forward passes match Hugging Face transformers
-  bit-for-bit in fp32; 50/50 golden prompts produce identical greedy tokens, through the full
-  serving engine too, including under preemption. The fused DeltaNet
-  prefill kernel sums in a different order (logits within 1.4e-4 of HF, same greedy tokens);
-  it is tested against its own frozen bound and the PyTorch path stays bit-exact.
-- **450 tests** in four tiers (CPU unit, integration, GPU kernels, real-weight golden), run by
-  [`scripts/gate.sh`](scripts/gate.sh) before every push; CPU tiers also run in CI.
-- **Kernels tested against references**, including property tests of the scheduler and its
-  invariants (Hypothesis).
+- Qwen3 and Qwen3.5 forward passes match Hugging Face transformers bit-for-bit in fp32. All 50
+  golden prompts produce identical greedy tokens, also through the full serving engine and
+  under preemption. The fused DeltaNet prefill kernel sums in a different order (logits within
+  1.4e-4 of Hugging Face, same greedy tokens); it is tested against its own frozen bound, and
+  the PyTorch path stays bit-exact.
+- Speculative decoding keeps greedy output unchanged. Sampled output is checked with a χ²
+  test against the exact target distribution, including a negative control that the test
+  catches a wrong verifier.
+- 529 tests in four tiers (CPU unit, integration, GPU kernels, real-weight golden), run by
+  [`scripts/gate.sh`](scripts/gate.sh) before every push; the CPU tiers also run in CI. The
+  scheduler has property tests (Hypothesis).
 
-## Engineering highlights
+## Problems solved along the way
 
-- **fp16 was 6× slower than fp32 on this GPU** (no tensor cores). Measured it, then designed
-  around it: weights stored in fp16, math in fp32, converted in registers by a custom Triton
-  GEMM.
-- **A light-load latency tail that was the compiler.** A Triton kernel took a per-step value as
-  a compile-time constant and recompiled itself (~1 s) mid-serving. Found with a per-step
-  trace, fixed, and proven with a new cold-cache benchmark mode: p99 TTFT 1,435 → 775 ms.
-- **Profiling killed the planned kernel.** Flash prefill attention was next on the plan;
-  attention turned out to be 3–6% of prefill. Re-tiling the prefill matmuls instead cut
-  long-prompt TTFT by 10%. My first DeltaNet prefill kernel was 4× slower than PyTorch
-  (register spills); a sweep of the compiled kernels found a spill-free shape, and the second
-  version is 2.6–6.3× faster per layer, cutting Qwen3.5 long-prompt TTFT another 12%.
-- **Prefix caching for a hybrid model.** Shared KV blocks are the easy half; Qwen3.5's DeltaNet
-  layers need a 19 MB state snapshot at the exact reuse point, taken mid-prefill for free. The
-  benchmark caught two problems (snapshots starving the KV pool; a batch of prompts evicting
-  the one useful snapshot), both fixed: 2.8× throughput and first-token p99 8.4 → 1.1 s on a
-  shared context, no change on unshared chat.
-- **Honest benchmarking.** Interleaved A/B repeats with ranges, baseline commits run from git
-  worktrees, regressions reported next to wins, and corrections when a result did not
-  reproduce.
+- **fp16 matmuls were 6× slower than fp32 on this GPU** (no tensor cores). Weights are stored
+  in fp16 and converted to fp32 in registers by a custom Triton GEMM, so memory halves and
+  speed stays.
+- **A latency tail caused by kernel recompiles.** A Triton kernel took a per-step value as a
+  compile-time constant and recompiled (~1 s) during serving. A per-step trace found it; a
+  cold-cache benchmark mode confirmed the fix: p99 time to first token 1,435 → 775 ms.
+- **Profiling changed the plan.** A flash-attention prefill kernel was next on the plan, but
+  attention was 3–6% of prefill time. Re-tiling the prefill matmuls cut long-prompt time to
+  first token by 10%. The first fused DeltaNet prefill kernel was 4× slower than PyTorch
+  (register spills); a sweep of compiled variants found a shape without spills, 2.6–6.3× faster
+  per layer, cutting Qwen3.5 long-prompt time to first token another 12%.
+- **Prefix caching for a hybrid model.** Sharing KV blocks covers the attention layers.
+  Qwen3.5's DeltaNet layers also need a 19 MB state snapshot at the exact reuse point, taken
+  during prefill at no extra cost. Benchmarks caught snapshots starving the KV pool and a batch
+  of prompts evicting the one useful snapshot; both are fixed.
+- **Speculative decoding with recurrent state.** Attention can ignore rejected draft tokens,
+  but a DeltaNet layer folds every token into its state. Ember verifies drafts without writing
+  the state, then replays only the accepted tokens, in one fused kernel per layer. The first
+  version did this one sequence at a time and made serving 3–6× slower.
+- **Benchmark method.** A/B runs are interleaved and repeated with ranges reported; baselines
+  run from git worktrees at their own commits; regressions are reported next to gains.
 
 ## Inside
 
@@ -106,8 +117,9 @@ launch; prefill runs eagerly.
 | Path | What's there |
 |---|---|
 | [`ember/model/`](ember/model) | Qwen3 and Qwen3.5 written from scratch (RoPE, QK-norm, GQA, gated attention, Gated DeltaNet chunked + recurrent) |
-| [`ember/kv/`](ember/kv) | Paged KV cache, block tables, prefix cache (chain hashes, snapshot cache), DeltaNet state-slot pool |
-| [`ember/engine/`](ember/engine) | Continuous-batching engine, scheduler, CUDA graph capture, memory budgeting |
+| [`ember/kv/`](ember/kv) | Paged KV cache, block tables, prefix cache, DeltaNet state-slot pool, host swap pool |
+| [`ember/engine/`](ember/engine) | Continuous-batching engine, scheduler, admission policies, CUDA graph capture, memory budgeting |
+| [`ember/spec/`](ember/spec) | Speculative decoding: prompt-lookup drafter, greedy and rejection-sampling verification |
 | [`ember/kernels/`](ember/kernels) | Triton kernels |
 | [`ember/server/`](ember/server) | OpenAI-compatible HTTP server with streaming |
 | [`bench/`](bench) | Load generator, microbenchmarks, profilers; raw results in `bench/results/` |
@@ -129,26 +141,15 @@ curl -N localhost:8000/v1/chat/completions -H 'content-type: application/json' \
   -d '{"model":"qwen3.5-0.8b","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
 ```
 
+Optional: `--speculative ngram` for speculative decoding, `--weight-dtype int8` or `int4` for
+quantized weights.
+
 Tests and benchmarks:
 
 ```bash
 scripts/gate.sh                                     # lint, types, CPU, GPU and golden tiers
 WORKLOADS="chat long" scripts/bench_serving.sh ember mylabel inf 0.5
 ```
-
-## Status
-
-| | Milestone | Status |
-|---|---|---|
-| M0 | Toolchain, gate, GPU peaks | done |
-| M1 | Correct Qwen3 forward pass + golden tests | done |
-| M2 | Static batching, sampler, HTTP API, first baselines | done |
-| M3 | Paged KV cache + continuous batching | done |
-| M3.5 | Qwen3.5 hybrid model + W16A32 Triton GEMM | done (one open serving failure) |
-| M4 | Triton kernels + CUDA graphs | done |
-| M5 | Prefix caching, chunked prefill, scheduling policies | done: chunked prefill, prefix caching, admission policies, swap preemption |
-| M6 | Speculative decoding + quantization | in progress |
-| M7 | Full benchmark report | planned |
 
 Known open issue: one unexplained engine failure in an early Qwen3.5 serving run, not
 reproduced in dozens of serving runs since; Qwen3.5 serving is not yet claimed to be stable.

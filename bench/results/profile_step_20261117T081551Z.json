@@ -15,7 +15,7 @@
     "driver": "591.86"
   },
   "args": {
-    "model_dir": "/home/kaushik_sp/models/qwen3-0.6b",
+    "model_dir": "~/models/qwen3-0.6b",
     "iters": 20,
     "kv_dtype": "float16"
   },
