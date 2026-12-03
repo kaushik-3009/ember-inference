@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  <a href="site/index.html"><img src="assets/site.png" alt="Ember results page: 3.4x llama.cpp offline throughput, 5x faster decode step, 50/50 greedy outputs identical to Hugging Face" width="860"></a>
-  <br><sub>The results page (<a href="site/index.html"><code>site/index.html</code></a>, a single HTML file).</sub>
+  <a href="https://ember-inference.vercel.app"><img src="assets/site.png" alt="Ember results page: 3.4x llama.cpp offline throughput, 5x faster decode step, 50/50 greedy outputs identical to Hugging Face" width="860"></a>
+  <br><sub>The results page: <a href="https://ember-inference.vercel.app">ember-inference.vercel.app</a> (source: <a href="site/index.html"><code>site/index.html</code></a>).</sub>
 </p>
 
 Ember serves Qwen3-0.6B and the hybrid Qwen3.5-0.8B (Gated DeltaNet + attention) on a 4 GB
