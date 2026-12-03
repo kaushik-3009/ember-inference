@@ -40,7 +40,7 @@ M0–M4 serving numbers use Qwen3-0.6B; M5 and M6 use Qwen3.5-0.8B. "Chat" is 32
 | **M3.5** | Weights stored in fp16 with fp32 math (Triton GEMM); Qwen3.5 hybrid model | Weight memory halved, 5.8× more KV cache, throughput 1.6–1.9× |
 | **M4** | Paged-attention kernel, CUDA graphs, K-major matmuls, fused DeltaNet kernels | Decode step 69–96 → 14–26 ms; chat 466 tok/s offline, 3.4× llama.cpp |
 | **M5** | Chunked prefill, prefix caching, admission policies, swap preemption | Worst inter-token gap on long prompts 604 → 180 ms (p99); 2.8× throughput on a shared 450-token context; a light tenant's p99 time to first token 13.7 → 1.4 s behind a heavy one; preemption by swap costs 12–17 ms instead of 83–590 ms of recompute |
-| **M6** | Speculative decoding (prompt lookup), INT8/INT4 weights. *In progress* | On text that copies its prompt, time per output token 21.4 → 15.6–19.7 ms at 1 req/s with 98–99% of drafts accepted; chat 21.4 → 20.6 ms. Quantization not yet measured |
+| **M6** | Speculative decoding (prompt lookup), INT8/INT4 weight-only quantization | On text that copies its prompt, 98–99% of drafts accepted and time per output token 21.4 → 15.6 ms at 1 req/s; verify steps run without CUDA graphs, so a cost gate keeps offline throughput at baseline and the shipped gain is 21.4 → 19.7 ms. INT8: perplexity +0.3%, weights 1,434 → 720 MiB, KV cache 5.2× larger, speed unchanged |
 | **M7** | Full benchmark report. *Planned* | |
 
 ### Ember vs llama.cpp
@@ -104,6 +104,10 @@ Qwen3.5-0.8B, wall time of one decode step:
   but a DeltaNet layer folds every token into its state. Ember verifies drafts without writing
   the state, then replays only the accepted tokens, in one fused kernel per layer. The first
   version did this one sequence at a time and made serving 3–6× slower.
+- **Quantized weights shrank the KV cache.** INT8 halved weight memory, yet the KV pool came out
+  7× smaller: quantizing one matrix at a time on the GPU fragmented PyTorch's caching allocator
+  (760 MiB in use, 2,060 MiB held). Staging the quantized matrices through the CPU fixed it:
+  KV pool 951 → 4,962 blocks.
 - **Benchmark method.** A/B runs are interleaved and repeated with ranges reported; baselines
   run from git worktrees at their own commits; regressions are reported next to gains.
 
@@ -141,8 +145,9 @@ curl -N localhost:8000/v1/chat/completions -H 'content-type: application/json' \
   -d '{"model":"qwen3.5-0.8b","messages":[{"role":"user","content":"Hello!"}],"stream":true}'
 ```
 
-Optional: `--speculative ngram` for speculative decoding, `--weight-dtype int8` or `int4` for
-quantized weights.
+Optional: `--speculative ngram` for speculative decoding (helps on outputs that quote the
+prompt), `--weight-dtype int8` for a 5× larger KV cache at +0.3% perplexity (`int4` is
+experimental: +29% perplexity).
 
 Tests and benchmarks:
 

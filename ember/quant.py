@@ -113,13 +113,20 @@ def quantize_model(model: object, bits: int = 8, group: int = 128) -> dict[str, 
     from ember.kernels.layout import to_kmajor
 
     before = after = 0
+    # Quantizing in place on the GPU interleaves the new small tensors with the freed fp16 ones
+    # (and the fp32 temporaries), so PyTorch's allocator keeps most segments partly used and
+    # cannot return them: measured 760 MiB allocated but 2,060 MiB reserved, and the engine's
+    # free-memory check then sized the KV pool *smaller* than with fp16 weights (E-29). So each
+    # result is parked on the CPU, the pool is emptied once, and everything is moved back.
+    staged: list[tuple[QWeight, torch.device]] = []
 
     def q(t: torch.Tensor, b: int) -> QWeight:
         nonlocal before, after
         before += t.numel() * t.element_size()
         qw = quantize(t, b, group)
-        if b == 8 and t.is_cuda:
-            qw.q = to_kmajor(qw.q)
+        if t.is_cuda:
+            qw.q, qw.scale = qw.q.cpu(), qw.scale.cpu()
+            staged.append((qw, t.device))
         after += qw.nbytes()
         return qw
 
@@ -140,6 +147,11 @@ def quantize_model(model: object, bits: int = 8, group: int = 128) -> dict[str, 
     w.embed = q(w.embed, 8)
     w.lm_head = w.embed if tied else q(w.lm_head, 8)
     model.weight_dtype = torch.int8 if bits == 8 else torch.uint8  # type: ignore[attr-defined]
-    if torch.cuda.is_available():
+    if staged:
+        torch.cuda.empty_cache()
+        for qw, dev in staged:  # K-major on the CPU: `.to()` keeps the strides
+            qw.q = (to_kmajor(qw.q) if qw.bits == 8 else qw.q).to(dev)
+            qw.scale = qw.scale.to(dev)
+            assert qw.bits != 8 or qw.q.stride(0) == 1
         torch.cuda.empty_cache()
     return {"bytes_before": before, "bytes_after": after}

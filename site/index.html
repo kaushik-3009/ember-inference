@@ -262,7 +262,7 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
       <a class="ms" href="#m35"><b>M3.5</b><span class="what">Weights stored in fp16; the Qwen3.5 model</span><span class="eff"><strong>5.8×</strong> more KV cache</span><span class="go">↓</span></a>
       <a class="ms" href="#m4"><b>M4</b><span class="what">Triton kernels, CUDA graphs</span><span class="eff">Decode step <strong>69 → 14 ms</strong>; 466 tok/s</span><span class="go">↓</span></a>
       <a class="ms" href="#m5"><b>M5</b><span class="what">Chunked prefill, prefix caching, fair admission, swap</span><span class="eff">Longest pause between tokens <strong>604 → 180 ms</strong></span><span class="go">↓</span></a>
-      <a class="ms wip" href="#m6"><b>M6</b><span class="what">Speculative decoding, INT8/INT4 weights (in progress)</span><span class="eff">Time per token <strong>21.4 → 15.6 ms</strong> on text that repeats the prompt</span><span class="go">↓</span></a>
+      <a class="ms" href="#m6"><b>M6</b><span class="what">Speculative decoding, INT8/INT4 weights</span><span class="eff"><strong>98–99%</strong> of guesses accepted on text that repeats the prompt; INT8 gives a <strong>5.2×</strong> larger KV cache</span><span class="go">↓</span></a>
       <div class="ms wip"><b>M7</b><span class="what">Full benchmark report (next)</span><span class="eff"></span><span></span></div>
     </div>
   </section>
@@ -441,7 +441,7 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
 
   <!-- ================= M6 ================= -->
   <section id="m6" aria-labelledby="m6-h">
-    <div class="eyebrow"><b>M6</b> · Speculative decoding</div>
+    <div class="eyebrow"><b>M6</b> · Speculative decoding and quantization</div>
     <h2 id="m6-h">Several tokens per step</h2>
     <p class="lede">A decode step costs about the same whether the model checks one token or five. If the answer repeats words from the prompt, Ember can guess the next few words from the prompt and have the model check all of them in one step.</p>
     <div class="panel anim" id="a-spec">
@@ -461,6 +461,35 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
         <div><div class="src">time per token on those answers</div><div class="row"><span class="big old num">21.4</span><span class="arrow">→</span><span class="big new num">15.6 ms</span></div></div>
         <div><div class="src">guesses accepted, ordinary chat</div><div class="big new num">74–80%</div></div>
       </div>
+    </div>
+    <p class="lede">A step that checks guesses cannot reuse the CUDA graph from M4, so it costs several normal steps. With many requests at once that cost wins, and offline throughput fell 22–24%. Ember now times both kinds of step while serving and checks guesses only when that is faster, which keeps throughput at the baseline and leaves 21.4 → 19.7 ms on repeated text.</p>
+
+    <h3>Weights in 8 and 4 bits</h3>
+    <p class="lede">Each weight becomes a small integer plus a shared scale. The math still runs in fp32. Quality is measured as perplexity (lower is better) and as how often the top next token stays the same as with fp16 weights.</p>
+    <div class="grid2">
+      <div class="panel">
+        <div class="bars" data-bars data-max="1500">
+          <div class="src">weight memory (MiB)</div>
+          <div class="bar-row"><span class="lab">fp16</span><div class="track"><div class="fill old" data-v="1434"><i>1,434</i></div></div></div>
+          <div class="bar-row"><span class="lab">INT8</span><div class="track"><div class="fill ember" data-v="720"><i>720</i></div></div></div>
+          <div class="bar-row"><span class="lab">INT4</span><div class="track"><div class="fill cool" data-v="496"><i>496</i></div></div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="bars" data-bars data-max="100">
+          <div class="src">top next token same as fp16 (%)</div>
+          <div class="bar-row"><span class="lab">INT8</span><div class="track"><div class="fill ember" data-v="97.9"><i>97.9</i></div></div></div>
+          <div class="bar-row"><span class="lab">INT4</span><div class="track"><div class="fill cool" data-v="76.6"><i>76.6</i></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="measured three">
+        <div><div class="src">INT8 perplexity (fp16: 13.05)</div><div class="big new num">13.09</div></div>
+        <div><div class="src">KV cache with INT8 weights, tokens</div><div class="row"><span class="big old num">15,216</span><span class="arrow">→</span><span class="big new num">79,392</span></div></div>
+        <div><div class="src">time per token, chat at 1 request/s</div><div class="row"><span class="big old num">20.8</span><span class="arrow">→</span><span class="big new num">20.4 ms</span></div></div>
+      </div>
+      <p class="lede" style="font-size:15px">INT8 is a memory option: the decode step does not get faster, but the KV cache gets 5.2× larger. INT4 with plain rounding changes a quarter of the next tokens and its decode kernel is slow, so it stays experimental.</p>
     </div>
   </section>
 
@@ -546,6 +575,16 @@ footer { border-top: 1px solid var(--line); padding-top: 22px; display: flex; fl
           <div class="src">extra GPU launches per step</div>
           <div class="track"><div class="fill old" data-v="1100"><i>~1,100</i></div></div>
           <div class="track"><div class="fill ember" data-v="36"><i>36</i></div></div>
+        </div>
+      </div>
+      <div class="panel bug">
+        <span class="tag">M6 · quantization</span>
+        <h3 style="margin:0">Smaller weights, smaller cache</h3>
+        <p>INT8 halved the weights, yet the KV cache came out 7× smaller. Quantizing one matrix at a time on the GPU left PyTorch holding 2,060 MiB for 760 MiB of tensors, and the cache is sized from free memory. Staging the matrices through CPU memory fixed it.</p>
+        <div class="mini bars" data-bars data-max="5000">
+          <div class="src">KV cache blocks with INT8 weights</div>
+          <div class="track"><div class="fill old" data-v="125"><i>125 before the fix</i></div></div>
+          <div class="track"><div class="fill ember" data-v="4962"><i>4,962 after</i></div></div>
         </div>
       </div>
     </div>
